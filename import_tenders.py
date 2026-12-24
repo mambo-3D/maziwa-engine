@@ -40,20 +40,22 @@ source_hash = evidence.sha256
 print(f"Evidence preserved: {evidence.storage_path}")
 print(f"Already existed: {evidence.duplicate}")
 
-# Extract directly from the preserved evidence copy.
-records = read_road_tender_candidates(
-    evidence.storage_path,
-    limit=5,
-)
-# Verify that the preserved file has not changed.
+# Verify the preserved file before extracting anything.
 stored_hash = EvidenceStore.calculate_hash(
     evidence.storage_path
 )
 
-# Stop if the evidence fingerprint does not match.
+# Stop immediately if the preserved evidence has changed.
 if stored_hash != evidence.sha256:
-    raise RuntimeError("Preserved evidence integrity check failed.")
+    raise RuntimeError(
+        "Preserved evidence integrity check failed."
+    )
 
+# Extract information only after evidence verification succeeds.
+records = read_road_tender_candidates(
+    evidence.storage_path,
+    limit=5,
+)
 # Save the extracted records into SQLite.
 inserted, skipped = save_candidates(
     records=records,
