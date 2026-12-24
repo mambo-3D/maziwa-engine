@@ -56,15 +56,20 @@ def read_road_tender_candidates(
     if not workbook_path.is_file():
         raise FileNotFoundError(workbook_path)
 
-    # Open the workbook in read-only mode.
-    # This prevents our reader from editing the original workbook.
-    workbook = load_workbook(
-        filename=workbook_path,
-        read_only=True,
-        data_only=True,
-    )
+    # Open the preserved evidence as a binary file.
+    # Binary streams allow openpyxl to read files without an .xlsx extension.
+    source_stream = workbook_path.open("rb")
+
+    # Start with no workbook in case opening fails.
+    workbook = None
 
     try:
+        # Read the preserved file, not the original Excel file.
+        workbook = load_workbook(
+            filename=source_stream,
+            read_only=True,
+            data_only=True,
+        )
         # Select the first worksheet.
         worksheet = workbook.active
 
@@ -152,5 +157,11 @@ def read_road_tender_candidates(
         return candidates
 
     finally:
-        # Close the workbook even if an error occurs.
-        workbook.close()
+        # Close the workbook if it was successfully opened.
+        try:
+            if workbook is not None:
+                workbook.close()
+
+        # Always close the underlying binary file.
+        finally:
+            source_stream.close()
