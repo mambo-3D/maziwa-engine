@@ -27,8 +27,18 @@ source_file = Path("apiactive-tenders.xlsx")
 # Locate the SQLite database.
 database_file = Path("data/maziwa.db")
 
-# Calculate the original workbook fingerprint.
-source_hash = EvidenceStore.calculate_hash(source_file)
+# Create the evidence storage machine.
+evidence_store = EvidenceStore(Path("evidence"))
+
+# Preserve the Excel workbook before extracting anything.
+evidence = evidence_store.preserve(source_file)
+
+# Reuse the fingerprint returned by the preservation system.
+source_hash = evidence.sha256
+
+# Display the evidence preservation result.
+print(f"Evidence preserved: {evidence.storage_path}")
+print(f"Already existed: {evidence.duplicate}")
 
 # Extract five possible road-work tenders.
 records = read_road_tender_candidates(
