@@ -27,3 +27,15 @@ audit-logs/
 .vscode/
 .idea/
 .DS_Store
+
+
+# Local research input
+/apiactive-tenders.xlsx
+
+# Preserved original documents
+/evidence/
+
+# Local research databases
+/data/*.db
+/data/*.sqlite
+/data/*.sqlite3

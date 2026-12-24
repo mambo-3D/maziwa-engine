@@ -1,0 +1,26 @@
+# Build system used to package Maziwa.
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+# Basic project identity and metadata.
+[project]
+name = "maziwa-engine"
+version = "0.1.0"
+description = "Evidence preservation and business intelligence engine"
+requires-python = ">=3.11"
+dependencies = [
+    "openpyxl>=3.1,<4"
+]
+
+# Development tools, not production dependencies.
+[project.optional-dependencies]
+dev = ["pytest>=9.0"]
+
+# Tell setuptools where our Python package lives.
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+# Automatically discover packages inside src/.
+[tool.setuptools.packages.find]
+where = ["src"]
