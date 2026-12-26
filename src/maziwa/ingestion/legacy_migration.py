@@ -67,6 +67,7 @@ def _evidence_path(evidence_root: Path, sha256: str) -> Path:
 
     return (
         evidence_root
+        / "sha256"
         / sha256[:2]
         / sha256[2:4]
         / sha256
@@ -227,6 +228,11 @@ def migrate_legacy_database(
     connection = connect_database(database_path)
 
     try:
+        # Acquire the write reservation before checking migration state.
+        # This prevents another writer from changing the database between
+        # the V0 eligibility check and the migration writes.
+        connection.execute("BEGIN IMMEDIATE")
+
         # -------------------------------------------------
         # 1. VERIFY MIGRATION ELIGIBILITY
         # -------------------------------------------------
@@ -255,10 +261,8 @@ def migrate_legacy_database(
                 "Legacy table tender_candidates was not found."
             )
 
-        # Start before schema creation so the complete migration
-        # can be rolled back if any later step fails.
-        connection.execute("BEGIN IMMEDIATE")
-
+        # The write transaction already protects the eligibility check.
+        # Snapshot and validate legacy records while holding that reservation.
         original_rows = _legacy_snapshot(connection)
         _validate_legacy_rows(original_rows)
 
