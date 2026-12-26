@@ -41,7 +41,7 @@ def ingest_excel_workbook(
     source_url: str | None = None,
     source_retrieved_at_utc: str | None = None,
     source_terms_url: str | None = None,
-    limit: int = 5,
+    limit: int | None = None,
 ) -> IngestionResult:
     """
     Preserve, extract, and store an authorized local Excel workbook.
@@ -50,6 +50,9 @@ def ingest_excel_workbook(
         1. Preserve and verify the original bytes.
         2. Extract candidates from the preserved copy, never the original.
         3. Store source, acquisition, sightings, and provenance in V3.
+
+    By default, the complete worksheet is scanned. A positive limit can
+    be supplied when a caller deliberately wants to cap extraction.
 
     Evidence preservation intentionally happens before database writes.
     If extraction or storage fails, the preserved evidence remains available
@@ -68,19 +71,20 @@ def ingest_excel_workbook(
     if not isinstance(acquisition_key, str) or not acquisition_key.strip():
         raise ValueError("acquisition_key must be non-empty text.")
 
-    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
-        raise ValueError("limit must be a positive integer.")
+    if limit is not None and (
+        not isinstance(limit, int)
+        or isinstance(limit, bool)
+        or limit < 1
+    ):
+        raise ValueError("limit must be a positive integer or None.")
 
-    # Preserve first. The evidence store verifies both new and existing copies.
     evidence = EvidenceStore(Path(evidence_root)).preserve(source_path)
 
-    # Extract only from the preserved content-addressed object.
     records = read_road_tender_candidates(
         evidence.storage_path,
         limit=limit,
     )
 
-    # The storage function owns its transaction and rolls back on failure.
     (
         sources_inserted,
         acquisitions_inserted,
