@@ -81,7 +81,7 @@ def search_tenders(
         parameters.append(close_before.strip())
 
     if not include_history:
-        clauses.append("s.is_latest = 1")
+        clauses.append("s.latest_rank = 1")
 
     where_sql = " WHERE " + " AND ".join(clauses) if clauses else ""
 
