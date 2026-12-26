@@ -112,3 +112,29 @@ identical. A failed extraction or database write can leave a verified evidence
 object behind; that is intentional and safe to retry.
 
 The example paths above are illustrative. Use a disposable database while testing.
+
+
+## Disposable legacy migration rehearsal
+
+Before migrating any real legacy database, rehearse against a SQLite-consistent
+backup. The rehearsal command creates a new copy, migrates only that copy, checks
+the migrated counts and integrity, verifies that a second migration is rejected,
+and confirms the original database still has its V0 schema and legacy rows.
+
+Example:
+
+```bash
+python scripts/rehearse_legacy_migration.py \
+  --database data/maziwa.db \
+  --evidence-root data/evidence \
+  --work-dir data/rehearsals
+```
+
+The command refuses to overwrite an existing rehearsal copy. Choose a work
+directory with enough free disk space. Keep the original database and evidence
+directory backed up independently. Do not run the migration function directly
+against a production database.
+
+The rehearsal copy is retained for inspection at the path printed in the JSON
+summary. Review its migrated counts, foreign-key/integrity results, source
+fingerprints, and legacy review metadata before considering a release.
