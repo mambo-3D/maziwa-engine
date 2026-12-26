@@ -1,6 +1,6 @@
 # Maziwa Intelligence Engine
 
-Private research and development project for business event intelligence.
+Public research and development project for business event intelligence.
 
 ## Purpose
 
