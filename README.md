@@ -160,3 +160,42 @@ against a production database.
 The rehearsal copy is retained for inspection at the path printed in the JSON
 summary. Review its migrated counts, foreign-key/integrity results, source
 fingerprints, and legacy review metadata before considering a release.
+
+
+## Latest tender observations and amendment signals
+
+Tender sightings are append-only: a later workbook never overwrites an earlier
+observation. The default `search_tenders()` result now shows the latest observed
+version for each tender reference and procuring entity. When its closing date
+differs from the preceding observation, the result includes:
+
+- `previous_close_at`: the preceding observed closing date.
+- `deadline_changed`: `1` when the closing date changed, otherwise `0`.
+- `is_latest`: `1` for the latest observation in that tender's history.
+- `source_sha256` and acquisition metadata for evidence traceability.
+
+Example:
+
+```python
+from pathlib import Path
+from maziwa.reporting.search import search_tenders
+
+latest = search_tenders(
+    Path("data/maziwa.db"),
+    query="road rehabilitation",
+)
+
+for tender in latest:
+    if tender["deadline_changed"]:
+        print(
+            "DEADLINE CHANGE — human review required:",
+            tender["tender_ref"],
+            tender["previous_close_at"],
+            "->",
+            tender["close_at"],
+        )
+```
+
+To inspect every preserved version, including earlier deadlines, set
+`include_history=True`. A detected change is a review signal, not proof of an
+official addendum; a human must verify the underlying source documents.
