@@ -79,3 +79,36 @@ Use disposable databases for migration and integration tests. Never run experime
 - openpyxl
 - pytest
 - Git
+
+
+## Local end-to-end ingestion
+
+The local ingestion function connects preservation, Excel extraction, and V3 storage:
+
+```python
+from pathlib import Path
+from maziwa.pipeline import ingest_excel_workbook
+
+result = ingest_excel_workbook(
+    Path("authorized-source.xlsx"),
+    evidence_root=Path("data/evidence"),
+    database_path=Path("data/maziwa.db"),
+    acquisition_key="agency-feed-2026-12-26-run-001",
+    source_url="https://agency.example/source.xlsx",
+    source_retrieved_at_utc="2026-12-26T08:00:00+00:00",
+    source_terms_url="https://agency.example/terms",
+)
+
+print("SHA-256:", result.evidence.sha256)
+print("Candidates:", result.candidates_found)
+print("New sightings:", result.sightings_inserted)
+```
+
+This function processes an already-authorized local file; it does not download data.
+The evidence copy is verified before extraction, and extraction reads that preserved
+copy rather than the original. Use the same acquisition key only for a retry of the
+same event. Use a new key for a genuinely new acquisition, even if the bytes are
+identical. A failed extraction or database write can leave a verified evidence
+object behind; that is intentional and safe to retry.
+
+The example paths above are illustrative. Use a disposable database while testing.
