@@ -43,7 +43,7 @@ def make_legacy_database(tmp_path, *, evidence=True):
 
     # Build the content-addressed evidence path.
     evidence_path = (
-        evidence_root / digest[:2] / digest[2:4] / digest
+        evidence_root / "sha256" / digest[:2] / digest[2:4] / digest
     )
 
     # Create the evidence file when the test requires valid evidence.
@@ -431,9 +431,47 @@ def test_second_migration_is_rejected(tmp_path):
     # Perform the first migration successfully.
     migrate_legacy_database(database, evidence_root)
 
+    # Capture the complete V3 state before attempting the rejected retry.
+    connection = sqlite3.connect(database)
+    tables = (
+        "source_files",
+        "source_acquisitions",
+        "tender_sightings",
+        "acquisition_sightings",
+        "legacy_sighting_metadata",
+    )
+    counts_before = {
+        table: connection.execute(
+            f"SELECT COUNT(*) FROM {table}"
+        ).fetchone()[0]
+        for table in tables
+    }
+    legacy_before = connection.execute(
+        "SELECT * FROM tender_candidates"
+    ).fetchall()
+    connection.close()
+
     # A second migration must be rejected because the database is no longer V0.
     with pytest.raises(RuntimeError, match="requires a V0 database"):
         migrate_legacy_database(database, evidence_root)
+
+    # The rejected retry must not alter any V3 or legacy records.
+    connection = sqlite3.connect(database)
+    counts_after = {
+        table: connection.execute(
+            f"SELECT COUNT(*) FROM {table}"
+        ).fetchone()[0]
+        for table in tables
+    }
+    legacy_after = connection.execute(
+        "SELECT * FROM tender_candidates"
+    ).fetchall()
+    assert counts_after == counts_before
+    assert legacy_after == legacy_before
+    assert connection.execute(
+        "PRAGMA integrity_check"
+    ).fetchone()[0] == "ok"
+    connection.close()
 
 
 def test_ingestion_succeeds_after_legacy_migration(tmp_path):
@@ -520,5 +558,142 @@ def test_ingestion_succeeds_after_legacy_migration(tmp_path):
         WHERE tender_ref = 'NEW/002'
         """
     ).fetchone()[0] == "New bridge repair tender"
+
+    connection.close()
+
+
+
+def test_modified_evidence_is_rejected_without_database_changes(tmp_path):
+    """Evidence with bytes that do not match the legacy hash must be rejected."""
+
+    database, evidence_root = make_legacy_database(tmp_path)
+
+    # Locate the valid evidence object and deliberately alter its bytes.
+    connection = sqlite3.connect(database)
+    digest = connection.execute(
+        "SELECT source_sha256 FROM tender_candidates"
+    ).fetchone()[0]
+    connection.close()
+
+    evidence_path = (
+        evidence_root / "sha256" / digest[:2] / digest[2:4] / digest
+    )
+    evidence_path.write_bytes(b"tampered evidence bytes")
+
+    # Migration must detect the hash mismatch before creating V3 records.
+    with pytest.raises(ValueError, match="Evidence fingerprint mismatch"):
+        migrate_legacy_database(database, evidence_root)
+
+    # The original V0 database must remain intact.
+    connection = sqlite3.connect(database)
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == 0
+    assert connection.execute(
+        "SELECT COUNT(*) FROM tender_candidates"
+    ).fetchone()[0] == 1
+    assert connection.execute(
+        """
+        SELECT COUNT(*) FROM sqlite_master
+        WHERE type = 'table' AND name = 'source_files'
+        """
+    ).fetchone()[0] == 0
+    connection.close()
+
+
+def test_acquisition_reconstruction_groups_only_matching_metadata(tmp_path):
+    """Matching legacy acquisition metadata groups; changed metadata splits."""
+
+    database, evidence_root = make_legacy_database(tmp_path)
+    connection = sqlite3.connect(database)
+
+    # Reuse the original evidence hash for four additional historical rows.
+    digest = connection.execute(
+        "SELECT source_sha256 FROM tender_candidates"
+    ).fetchone()[0]
+    shared_ingestion_time = "2026-12-24T13:11:23+00:00"
+
+    rows = [
+        # Same four-part signature as TEST/001: same acquisition.
+        (
+            "TEST/002", "Second tender", "Example County", "Open Tender",
+            "Works", None, None, None, "legacy.xlsx", digest, 8, None,
+            shared_ingestion_time, "unreviewed",
+        ),
+        # Different ingestion time: separate acquisition.
+        (
+            "TEST/003", "Third tender", "Example County", "Open Tender",
+            "Works", None, None, None, "legacy.xlsx", digest, 9, None,
+            "2026-12-25T13:11:23+00:00", "unreviewed",
+        ),
+        # Different source URL: separate acquisition.
+        (
+            "TEST/004", "Fourth tender", "Example County", "Open Tender",
+            "Works", None, None, None, "legacy.xlsx", digest, 10,
+            "https://example.test/source", shared_ingestion_time,
+            "unreviewed",
+        ),
+        # Different filename but identical bytes: separate acquisition,
+        # while still reusing the same content-addressed source file.
+        (
+            "TEST/005", "Fifth tender", "Example County", "Open Tender",
+            "Works", None, None, None, "renamed.xlsx", digest, 11, None,
+            shared_ingestion_time, "unreviewed",
+        ),
+    ]
+
+    connection.executemany(
+        """
+        INSERT INTO tender_candidates VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        )
+        """,
+        rows,
+    )
+    connection.commit()
+    connection.close()
+
+    # Migrate all five historical sightings.
+    result = migrate_legacy_database(database, evidence_root)
+
+    assert result["legacy_records_preserved"] == 5
+    assert result["sources_migrated"] == 1
+    assert result["acquisitions_reconstructed"] == 4
+    assert result["sightings_migrated"] == 5
+    assert result["links_created"] == 5
+
+    connection = sqlite3.connect(database)
+
+    # Every sighting must have exactly one acquisition link.
+    links = connection.execute(
+        """
+        SELECT tender_sightings.tender_ref,
+               acquisition_sightings.acquisition_id
+        FROM tender_sightings
+        JOIN acquisition_sightings
+          ON acquisition_sightings.sighting_id =
+             tender_sightings.sighting_id
+        ORDER BY tender_sightings.tender_ref
+        """
+    ).fetchall()
+    acquisition_by_ref = dict(links)
+
+    # Identical metadata reconstructs one shared acquisition.
+    assert acquisition_by_ref["TEST/001"] == acquisition_by_ref["TEST/002"]
+
+    # Each changed signature dimension creates its own acquisition.
+    distinct_acquisitions = {
+        acquisition_by_ref[reference]
+        for reference in (
+            "TEST/001",
+            "TEST/003",
+            "TEST/004",
+            "TEST/005",
+        )
+    }
+    assert len(distinct_acquisitions) == 4
+
+    # Identical bytes are deduplicated independently of acquisition identity.
+    assert connection.execute(
+        "SELECT COUNT(*) FROM source_files"
+    ).fetchone()[0] == 1
 
     connection.close()
