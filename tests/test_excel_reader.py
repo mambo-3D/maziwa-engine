@@ -97,3 +97,94 @@ def test_reader_extracts_from_preserved_evidence(tmp_path):
     assert records[0]["title"] == (
         "Grading and graveling of Example Access Road"
     )
+
+
+def test_reader_scans_all_road_candidates_and_excludes_broadband(tmp_path):
+    """The default must not truncate at five or match 'road' inside broadband."""
+
+    source = tmp_path / "many-candidates.xlsx"
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.append([
+        "tender_ref",
+        "title",
+        "Pe",
+        "Procurement Method",
+        "Procurement Category",
+        "close_at",
+        "published_at",
+        "addendum_added",
+    ])
+
+    for number in range(1, 8):
+        worksheet.append([
+            f"TEST/ROAD/{number:03d}",
+            f"Construction of access road section {number}",
+            "Example County",
+            "Open Tender",
+            "Works",
+            "2027-02-01",
+            "2026-12-20",
+            "No",
+        ])
+
+    worksheet.append([
+        "TEST/ICT/008",
+        "Supply of broadband connectivity equipment",
+        "Example County",
+        "Open Tender",
+        "Works",
+        "2027-02-01",
+        "2026-12-20",
+        "No",
+    ])
+    workbook.save(source)
+    workbook.close()
+
+    evidence = EvidenceStore(tmp_path / "evidence").preserve(source)
+
+    records = read_road_tender_candidates(evidence.storage_path)
+
+    assert len(records) == 7
+    assert [record["tender_ref"] for record in records] == [
+        f"TEST/ROAD/{number:03d}" for number in range(1, 8)
+    ]
+    assert all("broadband" not in record["title"].casefold() for record in records)
+
+
+def test_reader_respects_an_explicit_candidate_limit(tmp_path):
+    """A caller may still request a deliberate result cap."""
+
+    source = tmp_path / "limited-candidates.xlsx"
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.append([
+        "tender_ref",
+        "title",
+        "Pe",
+        "Procurement Method",
+        "Procurement Category",
+        "close_at",
+        "published_at",
+        "addendum_added",
+    ])
+
+    for number in range(1, 4):
+        worksheet.append([
+            f"TEST/ROAD/{number:03d}",
+            f"Repair of road section {number}",
+            "Example County",
+            "Open Tender",
+            "Works",
+            "2027-02-01",
+            "2026-12-20",
+            "No",
+        ])
+
+    workbook.save(source)
+    workbook.close()
+
+    evidence = EvidenceStore(tmp_path / "evidence").preserve(source)
+    records = read_road_tender_candidates(evidence.storage_path, limit=2)
+
+    assert len(records) == 2
