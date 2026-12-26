@@ -673,3 +673,216 @@ def test_newer_database_version_is_rejected(tmp_path):
 
     finally:
         connection.close()
+
+
+def test_acquisition_cannot_link_to_sighting_from_another_source(tmp_path):
+    """An acquisition must only link to sightings from its own source."""
+
+    database = tmp_path / "test.db"
+
+    # Create the first source and its acquisition.
+    first_import = make_import(database, "acq-source-a")
+    save_sightings(**first_import)
+
+    # Create a genuinely different source.
+    second_import = make_import(database, "acq-source-b")
+    second_import["source_file"] = "second.xlsx"
+    second_import["source_sha256"] = "b" * 64
+
+    save_sightings(**second_import)
+
+    connection = connect_database(database)
+
+    try:
+        # Get a valid acquisition ID from source A.
+        acquisition_a = connection.execute(
+            """
+            SELECT acquisition_id
+            FROM source_acquisitions
+            WHERE acquisition_key = ?
+            """,
+            ("acq-source-a",),
+        ).fetchone()[0]
+
+        # Get a valid sighting ID from source B.
+        sighting_b = connection.execute(
+            """
+            SELECT sighting.sighting_id
+            FROM tender_sightings AS sighting
+            JOIN source_files AS source
+              ON source.source_id = sighting.source_id
+            WHERE source.source_sha256 = ?
+            """,
+            ("b" * 64,),
+        ).fetchone()[0]
+
+        # Both IDs exist, but they belong to different sources.
+        with pytest.raises(
+            sqlite3.IntegrityError,
+            match="Acquisition and sighting must reference the same source",
+        ):
+            connection.execute(
+                """
+                INSERT INTO acquisition_sightings (
+                    acquisition_id,
+                    sighting_id
+                )
+                VALUES (?, ?)
+                """,
+                (acquisition_a, sighting_b),
+            )
+
+        # The rejected relationship must not be stored.
+        link_count = connection.execute(
+            "SELECT COUNT(*) FROM acquisition_sightings"
+        ).fetchone()[0]
+
+        assert link_count == 2
+
+    finally:
+        connection.close()
+
+
+
+def test_legacy_metadata_rejects_update_delete_and_replace(tmp_path):
+    """Legacy metadata must remain append-only."""
+
+    # Create a disposable database.
+    database = tmp_path / "test.db"
+
+    # Create a valid source and sighting.
+    save_sightings(**make_import(database))
+
+    # Open a connection with foreign-key enforcement.
+    connection = connect_database(database)
+
+    try:
+        # Retrieve the valid sighting identifier.
+        sighting_id = connection.execute(
+            "SELECT sighting_id FROM tender_sightings"
+        ).fetchone()[0]
+
+        # Insert an original legacy metadata record.
+        connection.execute(
+            """
+            INSERT INTO legacy_sighting_metadata (
+                sighting_id,
+                legacy_table,
+                legacy_review_status,
+                migrated_at_utc
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                sighting_id,
+                "tender_candidates",
+                "unreviewed",
+                "2026-12-25T00:00:00+00:00",
+            ),
+        )
+
+        # Commit the legitimate initial metadata record.
+        connection.commit()
+
+        # Attempt to modify, delete, and replace the historical record.
+        operations = [
+            """
+            UPDATE legacy_sighting_metadata
+            SET legacy_review_status = 'reviewed'
+            WHERE sighting_id = 1
+            """,
+            """
+            DELETE FROM legacy_sighting_metadata
+            WHERE sighting_id = 1
+            """,
+            """
+            INSERT OR REPLACE INTO legacy_sighting_metadata (
+                sighting_id,
+                legacy_table,
+                legacy_review_status,
+                migrated_at_utc
+            )
+            VALUES (
+                1,
+                'tender_candidates',
+                'reviewed',
+                '2026-12-26'
+            )
+            """,
+        ]
+
+        # Every destructive operation must be rejected.
+        for statement in operations:
+            with pytest.raises(
+                sqlite3.IntegrityError,
+                match="Legacy metadata is append-only",
+            ):
+                connection.execute(statement)
+
+            # Clear the failed statement's transaction state.
+            connection.rollback()
+
+        # Confirm the original metadata remains unchanged.
+        saved_metadata = connection.execute(
+            """
+            SELECT
+                legacy_table,
+                legacy_review_status,
+                migrated_at_utc
+            FROM legacy_sighting_metadata
+            WHERE sighting_id = ?
+            """,
+            (sighting_id,),
+        ).fetchone()
+
+        assert saved_metadata == (
+            "tender_candidates",
+            "unreviewed",
+            "2026-12-25T00:00:00+00:00",
+        )
+
+    finally:
+        # Always close the disposable database connection.
+        connection.close()
+
+
+
+
+def test_schema_verifier_rejects_incorrect_trigger_definition(tmp_path):
+    """A trigger with the right name but wrong behavior must be rejected."""
+
+    # Create a disposable V3 database with valid initial data.
+    database = tmp_path / "test.db"
+    save_sightings(**make_import(database))
+
+    # Open the database using the application's connection helper.
+    connection = connect_database(database)
+
+    try:
+        # Remove the genuine source-file immutability trigger.
+        connection.execute(
+            "DROP TRIGGER source_files_no_update"
+        )
+
+        # Recreate the same trigger name with no protection.
+        connection.execute(
+            """
+            CREATE TRIGGER source_files_no_update
+            BEFORE UPDATE ON source_files
+            BEGIN
+                SELECT 1;
+            END
+            """
+        )
+
+        connection.commit()
+
+        # V3 initialization must detect the incorrect trigger definition.
+        with pytest.raises(
+            RuntimeError,
+            match="trigger.*definition|invalid.*trigger",
+        ):
+            create_sighting_tables(connection)
+
+    finally:
+        connection.close()
