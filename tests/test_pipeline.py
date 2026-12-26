@@ -21,7 +21,7 @@ HEADERS = [
 ]
 
 
-def _workbook(path):
+def _workbook(path, close_at="2027-01-15"):
     """Create a small fictional workbook for isolated integration tests."""
     workbook = Workbook()
     sheet = workbook.active
@@ -32,7 +32,7 @@ def _workbook(path):
         "Example County",
         "Open Tender",
         "Works",
-        "2027-01-15",
+        close_at,
         "2026-12-20",
         "No",
     ])
@@ -172,3 +172,86 @@ def test_invalid_acquisition_key_is_rejected(tmp_path):
             database_path=tmp_path / "maziwa.db",
             acquisition_key="   ",
         )
+
+
+def test_amended_tender_survives_two_complete_ingestion_events(tmp_path):
+    """
+    Verify that two acquisitions preserve both tender observations
+    and that reporting identifies the amended deadline.
+    """
+    original_source = tmp_path / "original.xlsx"
+    amended_source = tmp_path / "amended.xlsx"
+    evidence_root = tmp_path / "evidence"
+    database = tmp_path / "maziwa.db"
+
+    # Create two separate source files with different deadlines.
+    _workbook(original_source, close_at="2027-01-15")
+    _workbook(amended_source, close_at="2027-01-20")
+
+    original_bytes = original_source.read_bytes()
+    amended_bytes = amended_source.read_bytes()
+
+    # First acquisition: original deadline.
+    first = ingest_excel_workbook(
+        original_source,
+        evidence_root=evidence_root,
+        database_path=database,
+        acquisition_key="amendment-event-one",
+    )
+
+    # Second acquisition: amended deadline.
+    second = ingest_excel_workbook(
+        amended_source,
+        evidence_root=evidence_root,
+        database_path=database,
+        acquisition_key="amendment-event-two",
+    )
+
+    # Both source files must have independent evidence fingerprints.
+    assert first.evidence.sha256 != second.evidence.sha256
+
+    # Both acquisitions must preserve their original evidence.
+    assert first.evidence.storage_path.read_bytes() == original_bytes
+    assert second.evidence.storage_path.read_bytes() == amended_bytes
+
+    assert first.acquisitions_inserted == 1
+    assert second.acquisitions_inserted == 1
+
+    # Each acquisition should create a new observation.
+    assert first.sightings_inserted == 1
+    assert second.sightings_inserted == 1
+
+    # Latest view must show the amended deadline.
+    latest = search_tenders(
+        database,
+        query="TEST/ROAD/001",
+    )
+
+    assert len(latest) == 1
+    assert latest[0]["close_at"] == "2027-01-20"
+    assert latest[0]["previous_close_at"] == "2027-01-15"
+    assert latest[0]["deadline_changed"] == 1
+
+    # Full history must preserve both observations and their evidence links.
+    history = search_tenders(
+        database,
+        query="TEST/ROAD/001",
+        include_history=True,
+    )
+
+    assert len(history) == 2
+    assert {
+        observation["close_at"]
+        for observation in history
+    } == {
+        "2027-01-15",
+        "2027-01-20",
+    }
+    assert {
+        observation["source_sha256"]
+        for observation in history
+    } == {
+        first.evidence.sha256,
+        second.evidence.sha256,
+    }
+
