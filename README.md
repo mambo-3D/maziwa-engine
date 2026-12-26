@@ -129,6 +129,11 @@ The acquisition key is required. Reuse it only when retrying the same acquisitio
 supply a new key for a genuinely new acquisition. The importer scans the full
 worksheet by default. An optional `--limit 25` caps the number of candidates.
 
+The importer can initialize a fresh V3 database or write to an already verified V3 database.
+It deliberately refuses to write into a V0 database that still contains the legacy
+`tender_candidates` table. If you have a legacy database, complete the separate
+backup-and-rehearsal migration process first; do not bypass that guard.
+
 The example paths above are illustrative. Use a disposable database while testing.
 
 ## Disposable legacy migration rehearsal
