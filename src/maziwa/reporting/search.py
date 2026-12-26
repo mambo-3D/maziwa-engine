@@ -116,12 +116,25 @@ def search_tenders(
                     COUNT(DISTINCT a.acquisition_id) AS acquisition_count,
                     MIN(a.ingested_at_utc) AS first_ingested_at_utc,
                     MAX(a.ingested_at_utc) AS last_ingested_at_utc,
-                    MAX(
-                        COALESCE(
-                            a.source_retrieved_at_utc,
-                            a.ingested_at_utc
+                    strftime(
+                        '%Y-%m-%dT%H:%M:%fZ',
+                        MAX(
+                            julianday(
+                                COALESCE(
+                                    a.source_retrieved_at_utc,
+                                    a.ingested_at_utc
+                                )
+                            )
                         )
-                    ) AS last_observed_at_utc
+                    ) AS last_observed_at_utc,
+                    MAX(
+                        julianday(
+                            COALESCE(
+                                a.source_retrieved_at_utc,
+                                a.ingested_at_utc
+                            )
+                        )
+                    ) AS last_observed_order
                 FROM tender_sightings AS s
                 JOIN source_files AS f
                     ON f.source_id = s.source_id
@@ -147,7 +160,7 @@ def search_tenders(
                             lower(trim(tender_ref)),
                             lower(trim(COALESCE(procuring_entity, '')))
                         ORDER BY
-                            last_observed_at_utc ASC,
+                            last_observed_order ASC,
                             sighting_id ASC
                     ),
                     tender_latest AS (
@@ -155,7 +168,7 @@ def search_tenders(
                             lower(trim(tender_ref)),
                             lower(trim(COALESCE(procuring_entity, '')))
                         ORDER BY
-                            last_observed_at_utc DESC,
+                            last_observed_order DESC,
                             sighting_id DESC
                     )
             )
@@ -175,7 +188,7 @@ def search_tenders(
                 CASE WHEN s.latest_rank = 1 THEN 0 ELSE 1 END,
                 CASE WHEN s.close_at IS NULL THEN 1 ELSE 0 END,
                 s.close_at ASC,
-                s.last_observed_at_utc DESC,
+                s.last_observed_order DESC,
                 s.sighting_id DESC
             LIMIT ? OFFSET ?
             """,
