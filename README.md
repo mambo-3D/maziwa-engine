@@ -199,3 +199,26 @@ for tender in latest:
 To inspect every preserved version, including earlier deadlines, set
 `include_history=True`. A detected change is a review signal, not proof of an
 official addendum; a human must verify the underlying source documents.
+
+
+## Exporting procurement reports
+
+Search results can be exported as CSV without changing the V3 evidence database.
+The report includes source fingerprints, acquisition counts, the latest closing
+date, the previous observed closing date, and a human-review flag when a
+deadline change is detected.
+
+Write a report to a new file (existing files are never overwritten):
+
+```bash
+python report_tenders.py \
+  --database data/maziwa-v3.sqlite3 \
+  --query "road rehabilitation" \
+  --category Works \
+  --output reports/road-procurement.csv
+```
+
+Use `--include-history` to include earlier observations. Omit `--output` or
+use `--output -` to write CSV to standard output. Create the destination
+directory first. Review deadline-change signals against the preserved source
+documents before treating them as confirmed amendments.
