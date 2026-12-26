@@ -80,8 +80,7 @@ Use disposable databases for migration and integration tests. Never run experime
 - pytest
 - Git
 
-
-## Local end-to-end ingestion
+## Local end-to-end V3 ingestion
 
 The local ingestion function connects preservation, Excel extraction, and V3 storage:
 
@@ -106,13 +105,31 @@ print("New sightings:", result.sightings_inserted)
 
 This function processes an already-authorized local file; it does not download data.
 The evidence copy is verified before extraction, and extraction reads that preserved
-copy rather than the original. Use the same acquisition key only for a retry of the
-same event. Use a new key for a genuinely new acquisition, even if the bytes are
-identical. A failed extraction or database write can leave a verified evidence
-object behind; that is intentional and safe to retry.
+copy rather than the original. By default, the complete worksheet is scanned; pass
+a positive `limit` only when you deliberately want to cap candidate extraction.
+Use the same acquisition key only for a retry of the same event. Use a new key for
+a genuinely new acquisition, even if the bytes are identical. A failed extraction
+or database write can leave a verified evidence object behind; that is intentional
+and safe to retry.
+
+### Command-line import
+
+The root-level `import_tenders.py` command uses the same V3 pipeline. It no longer
+writes to the legacy `tender_candidates` table.
+
+```bash
+python import_tenders.py \
+  --source apiactive-tenders.xlsx \
+  --database data/maziwa.db \
+  --evidence-root evidence \
+  --acquisition-key agency-feed-2026-12-26-run-001
+```
+
+The acquisition key is required. Reuse it only when retrying the same acquisition;
+supply a new key for a genuinely new acquisition. The importer scans the full
+worksheet by default. An optional `--limit 25` caps the number of candidates.
 
 The example paths above are illustrative. Use a disposable database while testing.
-
 
 ## Disposable legacy migration rehearsal
 
