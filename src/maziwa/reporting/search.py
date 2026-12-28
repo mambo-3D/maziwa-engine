@@ -7,6 +7,7 @@ By default, it presents the latest observation for each tender reference
 and procuring entity while retaining access to the full observation history.
 All user-supplied values are bound as SQL parameters.
 """
+from datetime import date
 from pathlib import Path
 import sqlite3
 
@@ -34,8 +35,8 @@ def search_tenders(
     detection signal for human review, not proof that an official addendum
     was issued.
 
-    Dates are compared as stored ISO-8601 text. Callers should supply
-    YYYY-MM-DD or the same sortable ISO format used during ingestion.
+    close_before is an ISO calendar date (YYYY-MM-DD). Records with a
+    date-time value on that calendar date are included regardless of time.
     """
     database_path = Path(database_path)
 
@@ -77,8 +78,25 @@ def search_tenders(
         parameters.append(procurement_category.strip())
 
     if close_before and close_before.strip():
-        clauses.append("s.close_at IS NOT NULL AND s.close_at <= ?")
-        parameters.append(close_before.strip())
+        cutoff_date = close_before.strip()
+        try:
+            parsed_cutoff = date.fromisoformat(cutoff_date)
+        except ValueError as error:
+            raise ValueError(
+                "close_before must be an ISO date in YYYY-MM-DD format"
+            ) from error
+
+        if parsed_cutoff.isoformat() != cutoff_date:
+            raise ValueError(
+                "close_before must be an ISO date in YYYY-MM-DD format"
+            )
+
+        # Compare the stored calendar-date prefix, not the full timestamp.
+        # This includes Excel values such as "2027-01-15 16:00:00".
+        clauses.append(
+            "s.close_at IS NOT NULL AND substr(s.close_at, 1, 10) <= ?"
+        )
+        parameters.append(cutoff_date)
 
     if not include_history:
         clauses.append("s.latest_rank = 1")
