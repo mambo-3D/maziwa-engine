@@ -83,6 +83,48 @@ def test_search_filters_by_entity_category_and_deadline(tmp_path):
     assert [item["tender_ref"] for item in results] == ["TEST/ROAD/001"]
 
 
+def test_close_before_includes_timestamps_on_the_requested_date(tmp_path):
+    """A date-only cutoff includes records with a time on that calendar date."""
+    database = tmp_path / "maziwa.db"
+    save_sightings(
+        records=[
+            _record(
+                "SAME-DAY/001",
+                "Road resurfacing",
+                "Example County",
+                2,
+                close_at="2027-01-15 16:00:00",
+            ),
+            _record(
+                "EARLIER/001",
+                "Road maintenance",
+                "Example County",
+                3,
+                close_at="2027-01-14",
+            ),
+            _record(
+                "NEXT-DAY/001",
+                "Road construction",
+                "Example County",
+                4,
+                close_at="2027-01-16 08:00:00",
+            ),
+        ],
+        database_path=database,
+        source_file="closing-dates.xlsx",
+        source_sha256="9" * 64,
+        source_size_bytes=2048,
+        acquisition_key="closing-date-test",
+    )
+
+    results = search_tenders(database, close_before="2027-01-15")
+
+    assert {item["tender_ref"] for item in results} == {
+        "SAME-DAY/001",
+        "EARLIER/001",
+    }
+
+
 def test_search_shows_latest_amended_deadline_and_flags_change(tmp_path):
     """Default search hides stale versions but exposes the previous deadline."""
     database = tmp_path / "maziwa.db"
