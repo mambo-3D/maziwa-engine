@@ -18,10 +18,16 @@ REPORT_COLUMNS = (
     "procurement_category",
     "published_at",
     "close_at",
+    "tender_status",
     "previous_close_at",
     "deadline_changed",
     "human_review_required",
     "is_latest",
+    "source_file",
+    "source_url",
+    "source_terms_url",
+    "source_retrieved_at_utc",
+    "source_row",
     "source_sha256",
     "source_size_bytes",
     "acquisition_count",
@@ -31,12 +37,22 @@ REPORT_COLUMNS = (
 )
 
 
+def _spreadsheet_safe(value):
+    """Prefix formula-like text so spreadsheet software treats it as text."""
+    if isinstance(value, str):
+        first_character = value.lstrip(" \t\r\n")[:1]
+        if first_character in {"=", "+", "-", "@"}:
+            return "'" + value
+    return value
+
+
 def write_tender_report(results: list[dict], output: TextIO) -> int:
     """
     Write provenance-aware search results as CSV.
 
     The function accepts an already-open text stream so callers control
     whether output goes to stdout, a new file, or another destination.
+    Formula-like text is escaped for spreadsheet safety.
     """
     writer = csv.DictWriter(
         output,
@@ -47,7 +63,7 @@ def write_tender_report(results: list[dict], output: TextIO) -> int:
 
     for result in results:
         row = {
-            column: result.get(column)
+            column: _spreadsheet_safe(result.get(column))
             for column in REPORT_COLUMNS
         }
         row["human_review_required"] = (

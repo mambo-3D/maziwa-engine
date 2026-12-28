@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 
 from maziwa.reporting.csv_export import write_tender_report
-from maziwa.reporting.search import search_tenders
+from maziwa.reporting.search import search_open_tenders, search_tenders
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -31,6 +31,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--close-before",
         help="Include latest tenders closing on or before this ISO date.",
+    )
+    parser.add_argument(
+        "--open-tenders",
+        action="store_true",
+        help="Report open opportunities and separately labelled unknown deadlines.",
+    )
+    parser.add_argument(
+        "--as-of",
+        help="Required ISO calendar date for --open-tenders; inclusive of that day.",
     )
     parser.add_argument(
         "--include-history",
@@ -59,18 +68,38 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     """Run one read-only procurement search and export its results."""
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
-    results = search_tenders(
-        args.database,
-        query=args.query,
-        procuring_entity=args.procuring_entity,
-        procurement_category=args.category,
-        close_before=args.close_before,
-        include_history=args.include_history,
-        limit=args.limit,
-        offset=args.offset,
-    )
+    if args.open_tenders:
+        if not args.as_of:
+            parser.error("--as-of is required when --open-tenders is used")
+        if args.close_before:
+            parser.error("--close-before cannot be combined with --open-tenders")
+        if args.include_history:
+            parser.error("--include-history cannot be combined with --open-tenders")
+        results = search_open_tenders(
+            args.database,
+            as_of=args.as_of,
+            query=args.query,
+            procuring_entity=args.procuring_entity,
+            procurement_category=args.category,
+            limit=args.limit,
+            offset=args.offset,
+        )
+    else:
+        if args.as_of:
+            parser.error("--as-of requires --open-tenders")
+        results = search_tenders(
+            args.database,
+            query=args.query,
+            procuring_entity=args.procuring_entity,
+            procurement_category=args.category,
+            close_before=args.close_before,
+            include_history=args.include_history,
+            limit=args.limit,
+            offset=args.offset,
+        )
 
     if args.output == "-":
         count = write_tender_report(results, sys.stdout)

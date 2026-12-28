@@ -52,6 +52,23 @@ for tender in results:
 
 Search requires a V3 database and opens it in SQLite read-only mode.
 
+
+## Open-tender report
+
+Use the dedicated open-tender search when the question is which opportunities are still open. It filters expired tenders before pagination, orders valid deadlines soonest first, and includes records with missing or unrecognised dates separately as `UNKNOWN` rather than presenting them as open.
+
+The report requires an explicit `--as-of` date. The closing date is treated at calendar-day precision, so a tender closing on the selected date remains in the report for that day. Unknown deadlines appear after dated open opportunities and require manual verification.
+
+```bash
+python report_tenders.py \
+  --database data/maziwa-v3.sqlite3 \
+  --open-tenders \
+  --as-of 2027-01-15 \
+  --output reports/open-tenders.csv
+```
+
+The CSV includes the source filename, source URL (when recorded), worksheet row, source SHA-256, and an `OPEN` or `UNKNOWN` status. General tender search behaviour is unchanged. CSV text that could be interpreted as a spreadsheet formula is prefixed so it is treated as text.
+
 ## Development and validation
 
 Install development dependencies:
