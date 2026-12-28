@@ -1,4 +1,4 @@
-"""Tests for safe disposable V0-to-V3 migration rehearsals."""
+"""Tests for safe disposable V0-to-V4 migration rehearsals."""
 
 import hashlib
 import sqlite3
@@ -71,14 +71,15 @@ def test_rehearsal_migrates_only_a_verified_disposable_copy(tmp_path):
 
     assert result["source_schema_version"] == 0
     assert result["source_legacy_rows_unchanged"] == 1
-    assert result["rehearsal_schema_version"] == 3
+    assert result["rehearsal_schema_version"] == 4
     assert result["migration"]["legacy_records_preserved"] == 1
-    assert result["v3_table_counts"] == {
+    assert result["v4_table_counts"] == {
         "source_files": 1,
         "source_acquisitions": 1,
         "tender_sightings": 1,
         "acquisition_sightings": 1,
         "legacy_sighting_metadata": 1,
+        "deadline_alert_reviews": 0,
     }
     assert result["repeat_migration"] == "rejected_without_changes"
     assert result["source_database_unchanged"] is True
@@ -89,7 +90,7 @@ def test_rehearsal_migrates_only_a_verified_disposable_copy(tmp_path):
     source.close()
 
     rehearsal = sqlite3.connect(result["rehearsal_database"])
-    assert rehearsal.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert rehearsal.execute("PRAGMA user_version").fetchone()[0] == 4
     assert rehearsal.execute("SELECT COUNT(*) FROM tender_candidates").fetchone()[0] == 1
     rehearsal.close()
 

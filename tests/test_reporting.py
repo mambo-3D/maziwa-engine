@@ -37,7 +37,10 @@ def _database(path):
     )
 
 
-def _save_amendment(database, *, close_at, source_sha256, acquisition_key):
+def _save_amendment(
+    database, *, close_at, source_sha256, acquisition_key,
+    source_published_at_utc=None,
+):
     """Store a later immutable observation of the same fictional tender."""
     return save_sightings(
         records=[
@@ -54,6 +57,7 @@ def _save_amendment(database, *, close_at, source_sha256, acquisition_key):
         source_sha256=source_sha256,
         source_size_bytes=2048,
         acquisition_key=acquisition_key,
+        source_published_at_utc=source_published_at_utc,
     )
 
 
@@ -132,10 +136,16 @@ def test_search_shows_latest_amended_deadline_and_flags_change(tmp_path):
 
 def test_search_can_return_complete_immutable_observation_history(tmp_path):
     database = tmp_path / "maziwa.db"
-    _save_amendment(database, close_at="2027-01-15",
-                    source_sha256="d" * 64, acquisition_key="history-original")
-    _save_amendment(database, close_at="2027-01-22",
-                    source_sha256="e" * 64, acquisition_key="history-amended")
+    _save_amendment(
+        database, close_at="2027-01-15",
+        source_sha256="d" * 64, acquisition_key="history-original",
+        source_published_at_utc="2026-12-20T08:00:00+00:00",
+    )
+    _save_amendment(
+        database, close_at="2027-01-22",
+        source_sha256="e" * 64, acquisition_key="history-amended",
+        source_published_at_utc="2026-12-22T08:00:00+00:00",
+    )
     results = search_tenders(
         database, query="TEST/ROAD/AMENDED-001", include_history=True
     )
@@ -267,5 +277,5 @@ def test_search_rejects_non_v3_database(tmp_path):
     connection = sqlite3.connect(database)
     connection.execute("PRAGMA user_version = 0")
     connection.close()
-    with pytest.raises(RuntimeError, match="requires V3"):
+    with pytest.raises(RuntimeError, match="requires V4"):
         search_tenders(database)

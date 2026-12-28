@@ -394,6 +394,8 @@ def _search(
             output_rows AS (
                 SELECT
                     c.*,
+                    CASE WHEN c.latest_rank = 1 THEN 1 ELSE 0 END
+                        AS is_latest,
                     CASE
                         WHEN c.chronology_status = 'ORDERED'
                          AND c.previous_sighting_id IS NOT NULL
