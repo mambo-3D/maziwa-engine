@@ -116,7 +116,7 @@ def test_legacy_migration_preserves_records_and_metadata(tmp_path):
     result = migrate_legacy_database(database, evidence_root)
 
     # Verify the migration summary.
-    assert result["schema_version"] == 3
+    assert result["schema_version"] == 4
     assert result["legacy_records_preserved"] == 1
     assert result["sources_migrated"] == 1
     assert result["acquisitions_reconstructed"] == 1
@@ -343,13 +343,14 @@ def test_failure_after_migration_writes_rolls_back_all_changes(
 
     connection.close()
 
-    # These are the V3 tables that migration should create.
-    v3_tables = (
+    # These are the V4 tables that migration should create.
+    v4_tables = (
         "source_files",
         "source_acquisitions",
         "tender_sightings",
         "acquisition_sightings",
         "legacy_sighting_metadata",
+        "deadline_alert_reviews",
     )
 
     def fail_after_migration_writes(connection):
@@ -358,7 +359,7 @@ def test_failure_after_migration_writes_rolls_back_all_changes(
             table: connection.execute(
                 f"SELECT COUNT(*) FROM {table}"
             ).fetchone()[0]
-            for table in v3_tables
+            for table in v4_tables
         }
 
         assert counts == {
@@ -367,6 +368,7 @@ def test_failure_after_migration_writes_rolls_back_all_changes(
             "tender_sightings": 1,
             "acquisition_sightings": 1,
             "legacy_sighting_metadata": 1,
+            "deadline_alert_reviews": 0,
         }
 
         raise RuntimeError(
@@ -406,7 +408,7 @@ def test_failure_after_migration_writes_rolls_back_all_changes(
         )
     }
 
-    assert not set(v3_tables).intersection(existing_tables)
+    assert not set(v4_tables).intersection(existing_tables)
 
     # Confirm that the complete original legacy record is unchanged.
     legacy_after = connection.execute(
@@ -424,7 +426,7 @@ def test_failure_after_migration_writes_rolls_back_all_changes(
 
 
 def test_second_migration_is_rejected(tmp_path):
-    """A database that is already V3 must reject another V0 migration."""
+    """A database that is already V4 must reject another V0 migration."""
 
     database, evidence_root = make_legacy_database(tmp_path)
 
@@ -475,7 +477,7 @@ def test_second_migration_is_rejected(tmp_path):
 
 
 def test_ingestion_succeeds_after_legacy_migration(tmp_path):
-    """A migrated V3 database must accept new sightings."""
+    """A migrated V4 database must accept new sightings."""
 
     database, evidence_root = make_legacy_database(tmp_path)
 
@@ -525,10 +527,10 @@ def test_ingestion_succeeds_after_legacy_migration(tmp_path):
 
     assert legacy_after == legacy_before
 
-    # Verify that the schema is still V3.
+    # Verify that the schema is still V4.
     assert connection.execute(
         "PRAGMA user_version"
-    ).fetchone()[0] == 3
+    ).fetchone()[0] == 4
 
     # Verify both historical and new source files exist.
     assert connection.execute(

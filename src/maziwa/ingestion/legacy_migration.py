@@ -1,9 +1,9 @@
 """
 Maziwa Intelligence Engine
-Legacy V0 -> V3 Migration
+Legacy V0 -> V4 Migration
 
 Purpose:
-    Migrate tender_candidates into the immutable V3 evidence model.
+    Migrate tender_candidates into the immutable V4 evidence model.
 
 Safety:
     - Verify original evidence bytes before migration.
@@ -214,7 +214,7 @@ def migrate_legacy_database(
     evidence_root: Path,
 ) -> dict:
     """
-    Migrate a V0 tender_candidates database into V3.
+    Migrate a V0 tender_candidates database into V4.
 
     evidence_root must point to the directory containing:
         sha256/<first-2>/<next-2>/<full-sha256>
@@ -304,7 +304,7 @@ def migrate_legacy_database(
             }
 
         # -------------------------------------------------
-        # 3. CREATE V3 SCHEMA THROUGH THE MIGRATION GATE
+        # 3. CREATE V4 SCHEMA THROUGH THE MIGRATION GATE
         # -------------------------------------------------
 
         create_sighting_tables(

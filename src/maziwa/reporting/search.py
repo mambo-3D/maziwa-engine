@@ -2,11 +2,14 @@
 Maziwa Intelligence Engine
 Read-only Tender Search
 
-The general search retains historical behaviour. A dedicated open-tender
-search filters expired deadlines before pagination and reports undated or
-unrecognised closing dates separately as UNKNOWN.
+Searches immutable V4 tender sightings. Version ordering uses source
+publication time when known, then source retrieval time, then the tender's
+published date. Database insertion time is never used as publication
+chronology. Ties and missing timestamps are surfaced as uncertain.
 """
 from datetime import date
+from hashlib import sha256
+import json
 from pathlib import Path
 import sqlite3
 
@@ -15,6 +18,7 @@ def _validate_iso_date(value: str, field_name: str) -> str:
     """Validate a date-only ISO value for reproducible reporting."""
     if not isinstance(value, str):
         raise ValueError(f"{field_name} must be an ISO date in YYYY-MM-DD format")
+
     candidate = value.strip()
     try:
         parsed = date.fromisoformat(candidate)
@@ -22,14 +26,45 @@ def _validate_iso_date(value: str, field_name: str) -> str:
         raise ValueError(
             f"{field_name} must be an ISO date in YYYY-MM-DD format"
         ) from error
+
     if parsed.isoformat() != candidate:
         raise ValueError(
             f"{field_name} must be an ISO date in YYYY-MM-DD format"
         )
+
     return candidate
 
 
-def _search_tenders(
+def _deadline_event_key(row: dict) -> str | None:
+    """Create a stable identifier for one evidenced deadline transition."""
+    current_id = row.get("alert_sighting_id")
+    previous_id = row.get("alert_previous_sighting_id")
+
+    if current_id is None or previous_id is None:
+        return None
+
+    identity = {
+        "tender_ref": str(row.get("tender_ref") or "").strip().casefold(),
+        "procuring_entity": str(
+            row.get("procuring_entity") or ""
+        ).strip().casefold(),
+        "previous_sighting_id": int(previous_id),
+        "current_sighting_id": int(current_id),
+        "previous_close_at": row.get("alert_previous_close_at"),
+        "current_close_at": row.get("alert_current_close_at"),
+    }
+
+    canonical = json.dumps(
+        identity,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+    return sha256(canonical).hexdigest()
+
+
+def _search(
     database_path: Path,
     *,
     query: str | None = None,
@@ -41,8 +76,9 @@ def _search_tenders(
     offset: int = 0,
     open_as_of: str | None = None,
 ) -> list[dict]:
-    """Shared read-only query implementation for tender reports."""
+    """Shared read-only query implementation for general and open reports."""
     database_path = Path(database_path)
+
     if not database_path.is_file():
         raise FileNotFoundError(database_path)
     if not isinstance(include_history, bool):
@@ -87,6 +123,7 @@ def _search_tenders(
     if close_before and close_before.strip():
         if open_as_of is not None:
             raise ValueError("close_before cannot be combined with an open-tender report")
+
         cutoff_date = _validate_iso_date(close_before, "close_before")
         clauses.append(
             "s.close_at IS NOT NULL AND substr(s.close_at, 1, 10) <= ?"
@@ -106,27 +143,27 @@ def _search_tenders(
     if open_as_of is not None:
         classification_cte = """
             ,
-            classified_sightings AS (
+            classified_rows AS (
                 SELECT
-                    *,
+                    o.*,
                     CASE
-                        WHEN close_at IS NULL OR trim(close_at) = ''
+                        WHEN o.close_at IS NULL OR trim(o.close_at) = ''
                             THEN 'UNKNOWN'
-                        WHEN substr(close_at, 1, 10) GLOB
+                        WHEN substr(o.close_at, 1, 10) GLOB
                              '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
-                         AND date(substr(close_at, 1, 10)) =
-                             substr(close_at, 1, 10)
+                         AND date(substr(o.close_at, 1, 10)) =
+                             substr(o.close_at, 1, 10)
                             THEN CASE
-                                WHEN date(substr(close_at, 1, 10)) >= date(?)
+                                WHEN date(substr(o.close_at, 1, 10)) >= date(?)
                                     THEN 'OPEN'
                                 ELSE 'EXPIRED'
                             END
                         ELSE 'UNKNOWN'
                     END AS tender_status
-                FROM ranked_sightings
+                FROM output_rows AS o
             )
         """
-        source_cte = "classified_sightings"
+        source_cte = "classified_rows"
         order_sql = """
             ORDER BY
                 CASE WHEN s.tender_status = 'OPEN' THEN 0 ELSE 1 END,
@@ -136,19 +173,19 @@ def _search_tenders(
                 CASE WHEN s.tender_status = 'UNKNOWN'
                     THEN s.tender_ref
                 END ASC,
-                s.last_observed_order DESC,
+                s.chronology_order DESC,
                 s.sighting_id DESC
         """
         query_parameters = (open_as_of, *parameters, limit, offset)
     else:
         classification_cte = ""
-        source_cte = "ranked_sightings"
+        source_cte = "output_rows"
         order_sql = """
             ORDER BY
                 CASE WHEN s.latest_rank = 1 THEN 0 ELSE 1 END,
                 CASE WHEN s.close_at IS NULL THEN 1 ELSE 0 END,
                 s.close_at ASC,
-                s.last_observed_order DESC,
+                s.chronology_order DESC,
                 s.sighting_id DESC
         """
         query_parameters = (*parameters, limit, offset)
@@ -159,9 +196,9 @@ def _search_tenders(
 
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version != 3:
+        if version != 4:
             raise RuntimeError(
-                f"Tender search requires V3 storage; found version {version}"
+                f"Tender search requires V4 storage; found version {version}"
             )
 
         rows = connection.execute(
@@ -173,14 +210,13 @@ def _search_tenders(
                     a.source_url,
                     a.source_terms_url,
                     a.source_retrieved_at_utc,
+                    a.source_published_at_utc,
                     ROW_NUMBER() OVER (
                         PARTITION BY link.sighting_id
                         ORDER BY
-                            julianday(
-                                COALESCE(
-                                    a.source_retrieved_at_utc,
-                                    a.ingested_at_utc
-                                )
+                            COALESCE(
+                                julianday(a.source_published_at_utc),
+                                julianday(a.source_retrieved_at_utc)
                             ) DESC,
                             a.acquisition_id DESC
                     ) AS acquisition_rank
@@ -206,28 +242,33 @@ def _search_tenders(
                     latest.source_url,
                     latest.source_terms_url,
                     latest.source_retrieved_at_utc,
+                    latest.source_published_at_utc,
                     COUNT(DISTINCT a.acquisition_id) AS acquisition_count,
                     MIN(a.ingested_at_utc) AS first_ingested_at_utc,
                     MAX(a.ingested_at_utc) AS last_ingested_at_utc,
+                    MAX(julianday(a.source_published_at_utc))
+                        AS source_published_order,
+                    MAX(julianday(a.source_retrieved_at_utc))
+                        AS source_retrieved_order,
+                    julianday(s.published_at) AS tender_published_order,
+                    COALESCE(
+                        MAX(julianday(a.source_published_at_utc)),
+                        MAX(julianday(a.source_retrieved_at_utc)),
+                        julianday(s.published_at)
+                    ) AS chronology_order,
+                    CASE
+                        WHEN MAX(julianday(a.source_published_at_utc)) IS NOT NULL
+                            THEN 'SOURCE_PUBLICATION'
+                        WHEN MAX(julianday(a.source_retrieved_at_utc)) IS NOT NULL
+                            THEN 'SOURCE_RETRIEVAL'
+                        WHEN julianday(s.published_at) IS NOT NULL
+                            THEN 'TENDER_PUBLICATION'
+                        ELSE 'UNKNOWN'
+                    END AS chronology_basis,
                     strftime(
                         '%Y-%m-%dT%H:%M:%fZ',
-                        MAX(
-                            julianday(
-                                COALESCE(
-                                    a.source_retrieved_at_utc,
-                                    a.ingested_at_utc
-                                )
-                            )
-                        )
-                    ) AS last_observed_at_utc,
-                    MAX(
-                        julianday(
-                            COALESCE(
-                                a.source_retrieved_at_utc,
-                                a.ingested_at_utc
-                            )
-                        )
-                    ) AS last_observed_order
+                        MAX(julianday(a.source_retrieved_at_utc))
+                    ) AS last_observed_at_utc
                 FROM tender_sightings AS s
                 JOIN source_files AS f
                     ON f.source_id = s.source_id
@@ -242,43 +283,139 @@ def _search_tenders(
             ),
             ranked_sightings AS (
                 SELECT
-                    *,
+                    p.*,
                     LAG(sighting_id) OVER tender_history
                         AS previous_sighting_id,
                     LAG(close_at) OVER tender_history
                         AS previous_close_at,
+                    LAG(chronology_order) OVER tender_history
+                        AS previous_chronology_order,
                     ROW_NUMBER() OVER tender_latest
                         AS latest_rank
-                FROM sighting_provenance
+                FROM sighting_provenance AS p
                 WINDOW
                     tender_history AS (
                         PARTITION BY
                             lower(trim(tender_ref)),
                             lower(trim(COALESCE(procuring_entity, '')))
-                        ORDER BY
-                            last_observed_order ASC,
-                            sighting_id ASC
+                        ORDER BY chronology_order ASC, sighting_id ASC
                     ),
                     tender_latest AS (
                         PARTITION BY
                             lower(trim(tender_ref)),
                             lower(trim(COALESCE(procuring_entity, '')))
-                        ORDER BY
-                            last_observed_order DESC,
-                            sighting_id DESC
+                        ORDER BY chronology_order DESC, sighting_id DESC
                     )
+            ),
+            tender_metrics AS (
+                SELECT
+                    lower(trim(tender_ref)) AS tender_ref_key,
+                    lower(trim(COALESCE(procuring_entity, ''))) AS entity_key,
+                    COUNT(*) AS observation_count,
+                    MAX(chronology_order) AS max_chronology_order,
+                    COUNT(DISTINCT chronology_basis) AS chronology_basis_count
+                FROM ranked_sightings
+                GROUP BY
+                    lower(trim(tender_ref)),
+                    lower(trim(COALESCE(procuring_entity, '')))
+            ),
+            chronology_ties AS (
+                SELECT
+                    lower(trim(tender_ref)) AS tender_ref_key,
+                    lower(trim(COALESCE(procuring_entity, ''))) AS entity_key,
+                    chronology_order,
+                    COUNT(*) AS tie_count
+                FROM ranked_sightings
+                GROUP BY
+                    lower(trim(tender_ref)),
+                    lower(trim(COALESCE(procuring_entity, ''))),
+                    chronology_order
+            ),
+            metrics_with_ties AS (
+                SELECT
+                    m.*,
+                    COALESCE(t.tie_count, 0) AS max_order_count
+                FROM tender_metrics AS m
+                LEFT JOIN chronology_ties AS t
+                  ON t.tender_ref_key = m.tender_ref_key
+                 AND t.entity_key = m.entity_key
+                 AND t.chronology_order IS m.max_chronology_order
+            ),
+            chronology_assessed AS (
+                SELECT
+                    r.*,
+                    m.observation_count,
+                    m.max_chronology_order,
+                    CASE
+                        WHEN m.observation_count = 1
+                            THEN 'SINGLE_OBSERVATION'
+                        WHEN m.max_chronology_order IS NULL
+                            THEN 'UNVERIFIED'
+                        WHEN m.chronology_basis_count > 1
+                            THEN 'MIXED_BASIS'
+                        WHEN m.max_order_count > 1
+                            THEN 'AMBIGUOUS'
+                        ELSE 'ORDERED'
+                    END AS chronology_status
+                FROM ranked_sightings AS r
+                JOIN metrics_with_ties AS m
+                  ON m.tender_ref_key = lower(trim(r.tender_ref))
+                 AND m.entity_key =
+                     lower(trim(COALESCE(r.procuring_entity, '')))
+            ),
+            deadline_event_candidates AS (
+                SELECT
+                    c.*,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY
+                            lower(trim(c.tender_ref)),
+                            lower(trim(COALESCE(c.procuring_entity, '')))
+                        ORDER BY c.chronology_order DESC, c.sighting_id DESC
+                    ) AS event_rank
+                FROM chronology_assessed AS c
+                WHERE c.chronology_status = 'ORDERED'
+                  AND c.previous_sighting_id IS NOT NULL
+                  AND c.previous_chronology_order IS NOT NULL
+                  AND c.chronology_order > c.previous_chronology_order
+                  AND c.previous_close_at IS NOT c.close_at
+            ),
+            latest_deadline_events AS (
+                SELECT
+                    lower(trim(tender_ref)) AS tender_ref_key,
+                    lower(trim(COALESCE(procuring_entity, ''))) AS entity_key,
+                    previous_sighting_id AS alert_previous_sighting_id,
+                    sighting_id AS alert_sighting_id,
+                    previous_close_at AS alert_previous_close_at,
+                    close_at AS alert_current_close_at,
+                    chronology_basis AS alert_chronology_basis
+                FROM deadline_event_candidates
+                WHERE event_rank = 1
+            ),
+            output_rows AS (
+                SELECT
+                    c.*,
+                    CASE
+                        WHEN c.chronology_status = 'ORDERED'
+                         AND c.previous_sighting_id IS NOT NULL
+                         AND c.previous_chronology_order IS NOT NULL
+                         AND c.chronology_order > c.previous_chronology_order
+                         AND c.previous_close_at IS NOT c.close_at
+                        THEN 1
+                        ELSE 0
+                    END AS deadline_changed,
+                    e.alert_previous_sighting_id,
+                    e.alert_sighting_id,
+                    e.alert_previous_close_at,
+                    e.alert_current_close_at,
+                    e.alert_chronology_basis
+                FROM chronology_assessed AS c
+                LEFT JOIN latest_deadline_events AS e
+                  ON e.tender_ref_key = lower(trim(c.tender_ref))
+                 AND e.entity_key =
+                     lower(trim(COALESCE(c.procuring_entity, '')))
             )
             {classification_cte}
-            SELECT
-                s.*,
-                CASE WHEN s.latest_rank = 1 THEN 1 ELSE 0 END
-                    AS is_latest,
-                CASE
-                    WHEN s.previous_sighting_id IS NOT NULL
-                     AND s.previous_close_at IS NOT s.close_at
-                    THEN 1
-                    ELSE 0
-                END AS deadline_changed
+            SELECT *
             FROM {source_cte} AS s
             {where_sql}
             {order_sql}
@@ -286,7 +423,54 @@ def _search_tenders(
             """,
             query_parameters,
         ).fetchall()
-        return [dict(row) for row in rows]
+
+        latest_reviews = {}
+        for review in connection.execute(
+            """
+            SELECT event_key, review_status, reviewer, review_note, reviewed_at_utc
+            FROM deadline_alert_reviews
+            ORDER BY review_id ASC
+            """
+        ):
+            latest_reviews[review["event_key"]] = dict(review)
+
+        results = []
+        for sqlite_row in rows:
+            result = dict(sqlite_row)
+            event_key = _deadline_event_key(result)
+            review = latest_reviews.get(event_key) if event_key else None
+
+            result["deadline_alert_event_key"] = event_key
+            result["deadline_alert_pending"] = bool(
+                event_key is not None
+                and (
+                    review is None
+                    or review["review_status"] == "reopened"
+                )
+            )
+            result["deadline_alert_review_status"] = (
+                review["review_status"] if review else None
+            )
+            result["deadline_alert_reviewer"] = (
+                review["reviewer"] if review else None
+            )
+            result["deadline_alert_reviewed_at_utc"] = (
+                review["reviewed_at_utc"] if review else None
+            )
+            result["deadline_alert_review_note"] = (
+                review["review_note"] if review else None
+            )
+
+            basis = result.get("alert_chronology_basis")
+            result["deadline_alert_confidence"] = {
+                "SOURCE_PUBLICATION": "HIGH",
+                "SOURCE_RETRIEVAL": "MEDIUM",
+                "TENDER_PUBLICATION": "LOW",
+            }.get(basis) if event_key else None
+
+            results.append(result)
+
+        return results
     finally:
         connection.close()
 
@@ -303,12 +487,14 @@ def search_tenders(
     offset: int = 0,
 ) -> list[dict]:
     """
-    Search V3 observations, returning the latest version by default.
+    Search V4 tender observations and return evidence provenance.
 
-    Earlier observations remain available with include_history=True.
-    Deadline changes are review signals, not proof of official addenda.
+    Database insertion time is not used to determine version chronology.
+    When observations cannot be ordered reliably, chronology_status explains
+    the uncertainty instead of presenting a false authoritative latest row.
+    Deadline alerts remain pending until a review action is appended.
     """
-    return _search_tenders(
+    return _search(
         database_path,
         query=query,
         procuring_entity=procuring_entity,
@@ -333,12 +519,11 @@ def search_open_tenders(
     """
     Return latest open opportunities plus separately labelled unknown dates.
 
-    The explicit ISO calendar date is inclusive: a tender closing on that
-    date remains open for the calendar day. Expired records are filtered
-    before LIMIT/OFFSET. Missing and unrecognised deadlines are returned
+    The explicit ISO calendar date is inclusive. Expired records are filtered
+    before LIMIT/OFFSET. Missing and unrecognised closing dates are returned
     with tender_status='UNKNOWN', never 'OPEN'.
     """
-    return _search_tenders(
+    return _search(
         database_path,
         query=query,
         procuring_entity=procuring_entity,

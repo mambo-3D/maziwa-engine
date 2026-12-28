@@ -47,6 +47,10 @@ def test_csv_report_includes_provenance_and_review_signal():
             "source_url": "https://example.invalid/official-notice.xlsx",
             "source_row": 7,
             "tender_status": "OPEN",
+            "deadline_alert_event_key": "e" * 64,
+            "deadline_alert_pending": True,
+            "deadline_alert_review_status": None,
+            "deadline_alert_confidence": "HIGH",
         }],
         output,
     )
@@ -61,6 +65,9 @@ def test_csv_report_includes_provenance_and_review_signal():
     assert rows[0]["source_url"] == "https://example.invalid/official-notice.xlsx"
     assert rows[0]["source_row"] == "7"
     assert rows[0]["tender_status"] == "OPEN"
+    assert rows[0]["deadline_alert_event_key"] == "e" * 64
+    assert rows[0]["deadline_alert_pending"] == "yes"
+    assert rows[0]["human_review_required"] == "yes"
 
 
 def test_csv_report_escapes_spreadsheet_formula_like_text():

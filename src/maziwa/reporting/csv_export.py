@@ -20,13 +20,24 @@ REPORT_COLUMNS = (
     "close_at",
     "tender_status",
     "previous_close_at",
+    "chronology_basis",
+    "chronology_status",
     "deadline_changed",
+    "deadline_alert_event_key",
+    "deadline_alert_pending",
+    "deadline_alert_review_status",
+    "deadline_alert_reviewer",
+    "deadline_alert_reviewed_at_utc",
+    "deadline_alert_confidence",
+    "alert_previous_close_at",
+    "alert_current_close_at",
     "human_review_required",
     "is_latest",
     "source_file",
     "source_url",
     "source_terms_url",
     "source_retrieved_at_utc",
+    "source_published_at_utc",
     "source_row",
     "source_sha256",
     "source_size_bytes",
@@ -66,8 +77,12 @@ def write_tender_report(results: list[dict], output: TextIO) -> int:
             column: _spreadsheet_safe(result.get(column))
             for column in REPORT_COLUMNS
         }
+        alert_pending = bool(result.get("deadline_alert_pending"))
+        row["deadline_alert_pending"] = "yes" if alert_pending else "no"
         row["human_review_required"] = (
-            "yes" if result.get("deadline_changed") else "no"
+            "yes"
+            if alert_pending or result.get("deadline_changed")
+            else "no"
         )
         writer.writerow(row)
 

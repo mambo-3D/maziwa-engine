@@ -25,10 +25,10 @@ Transform authorized source documents into structured, traceable and verifiable 
 ## Current capabilities
 
 - SHA-256 content-addressed evidence preservation.
-- SQLite V3 append-only evidence, acquisition and tender-sighting storage.
-- Legacy V0-to-V3 migration with transactional rollback and evidence verification.
+- SQLite V4 append-only evidence, acquisition and tender-sighting storage.
+- Legacy V0-to-V4 migration with transactional rollback and evidence verification.
 - Excel candidate extraction from preserved workbooks.
-- Read-only V3 tender search by text, procuring entity, category and closing date.
+- Read-only V4 tender search by text, procuring entity, category and closing date.
 - Search results include source SHA-256 and acquisition history metadata.
 
 ## Search example
@@ -50,7 +50,7 @@ for tender in results:
     print("Acquisitions:", tender["acquisition_count"])
 ```
 
-Search requires a V3 database and opens it in SQLite read-only mode.
+Search requires a V4 database and opens it in SQLite read-only mode.
 
 
 ## Open-tender report
@@ -61,13 +61,49 @@ The report requires an explicit `--as-of` date. The closing date is treated at c
 
 ```bash
 python report_tenders.py \
-  --database data/maziwa-v3.sqlite3 \
+  --database data/maziwa-v4.sqlite3 \
   --open-tenders \
   --as-of 2027-01-15 \
   --output reports/open-tenders.csv
 ```
 
 The CSV includes the source filename, source URL (when recorded), worksheet row, source SHA-256, and an `OPEN` or `UNKNOWN` status. General tender search behaviour is unchanged. CSV text that could be interpreted as a spreadsheet formula is prefixed so it is treated as text.
+
+
+## Observation chronology and persistent deadline alerts
+
+V4 separates three timestamps:
+- `source_published_at_utc`: when the exact source artifact was published or became effective, when the official source provides that information.
+- `source_retrieved_at_utc`: when Maziwa retrieved the artifact.
+- `ingested_at_utc`: when Maziwa stored the acquisition locally.
+
+Chronology uses source publication first, retrieval second, and the tender row's `published_at` only as a weaker fallback. Local database insertion time is never used to claim that an amendment is newer. When the available dates tie, are missing, or use mixed bases, search returns `chronology_status` values such as `AMBIGUOUS`, `UNVERIFIED` or `MIXED_BASIS`. An imported archive without its original publication date cannot be reliably ordered from the import time alone; supply the source publication timestamp when it is known.
+
+The importer accepts the source artifact's publication/effective timestamp separately:
+
+```bash
+python import_tenders.py \
+  --source archived-notice.xlsx \
+  --database data/maziwa.db \
+  --acquisition-key archived-notice-2027-01-10 \
+  --source-published-at 2027-01-10T08:00:00+00:00 \
+  --retrieved-at 2027-01-25T12:00:00+00:00
+```
+
+When a deadline change is detected on a reliably ordered observation sequence, search returns a stable `deadline_alert_event_key` and `deadline_alert_pending`. Reacquiring unchanged source content does not clear the alert. Review decisions are appended to `deadline_alert_reviews`; the log is protected against updates and deletes.
+
+Acknowledge an alert after checking its preserved evidence:
+
+```bash
+python review_deadline_alert.py \
+  --database data/maziwa.db \
+  --event-key <sha256-from-search-result> \
+  --status acknowledged \
+  --reviewer reviewer-01 \
+  --note "Verified against the official source"
+```
+
+Use `--status dismissed` for a false positive or `--status reopened` to return a reviewed alert to the pending queue. Each action remains in the review history.
 
 ## Development and validation
 
@@ -97,9 +133,9 @@ Use disposable databases for migration and integration tests. Never run experime
 - pytest
 - Git
 
-## Local end-to-end V3 ingestion
+## Local end-to-end V4 ingestion
 
-The local ingestion function connects preservation, Excel extraction, and V3 storage:
+The local ingestion function connects preservation, Excel extraction, and V4 storage:
 
 ```python
 from pathlib import Path
@@ -112,6 +148,7 @@ result = ingest_excel_workbook(
     acquisition_key="agency-feed-2026-12-26-run-001",
     source_url="https://agency.example/source.xlsx",
     source_retrieved_at_utc="2026-12-26T08:00:00+00:00",
+    source_published_at_utc="2026-12-25T16:00:00+00:00",
     source_terms_url="https://agency.example/terms",
 )
 
@@ -131,7 +168,7 @@ and safe to retry.
 
 ### Command-line import
 
-The root-level `import_tenders.py` command uses the same V3 pipeline. It no longer
+The root-level `import_tenders.py` command uses the same V4 pipeline. It no longer
 writes to the legacy `tender_candidates` table.
 
 ```bash
@@ -146,7 +183,7 @@ The acquisition key is required. Reuse it only when retrying the same acquisitio
 supply a new key for a genuinely new acquisition. The importer scans the full
 worksheet by default. An optional `--limit 25` caps the number of candidates.
 
-The importer can initialize a fresh V3 database or write to an already verified V3 database.
+The importer can initialize a fresh V4 database or write to an already verified V4 database.
 It deliberately refuses to write into a V0 database that still contains the legacy
 `tender_candidates` table. If you have a legacy database, complete the separate
 backup-and-rehearsal migration process first; do not bypass that guard.
@@ -220,7 +257,7 @@ official addendum; a human must verify the underlying source documents.
 
 ## Exporting procurement reports
 
-Search results can be exported as CSV without changing the V3 evidence database.
+Search results can be exported as CSV without changing the V4 evidence database.
 The report includes source fingerprints, acquisition counts, the latest closing
 date, the previous observed closing date, and a human-review flag when a
 deadline change is detected.

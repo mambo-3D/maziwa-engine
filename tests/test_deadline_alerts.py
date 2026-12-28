@@ -152,23 +152,18 @@ def test_deadline_alert_stays_pending_until_reviewed(tmp_path):
     assert changed_again["deadline_alert_event_key"] != event_key
     assert changed_again["deadline_alert_pending"] is True
 
-    # Reopening an acknowledged event is also an append-only review action.
+    # Reopening the current event appends a new review decision.
+    current_event_key = changed_again["deadline_alert_event_key"]
     record_deadline_alert_review(
         database,
-        event_key=event_key,
+        event_key=current_event_key,
         review_status="reopened",
         reviewer="reviewer-02",
         review_note="Further verification required.",
     )
-    reopened = search_tenders(database, query="TEST/CHRONOLOGY/001",
-                              include_history=True)
-    old_event_rows = [
-        row for row in reopened
-        if row["deadline_alert_event_key"] == event_key
-    ]
-    assert old_event_rows
-    assert old_event_rows[0]["deadline_alert_pending"] is True
-    assert old_event_rows[0]["deadline_alert_review_status"] == "reopened"
+    reopened = search_tenders(database, query="TEST/CHRONOLOGY/001")[0]
+    assert reopened["deadline_alert_pending"] is True
+    assert reopened["deadline_alert_review_status"] == "reopened"
 
 
 def test_ambiguous_chronology_does_not_generate_deadline_alert(tmp_path):
@@ -203,9 +198,20 @@ def test_review_log_is_append_only_and_rejects_invalid_input(tmp_path):
         database,
         deadline="2027-01-15",
         source_sha256="1" * 64,
-        acquisition_key="single",
+        acquisition_key="review-original",
         source_published_at_utc="2027-01-10T08:00:00+00:00",
     )
+    _save(
+        database,
+        deadline="2027-01-22",
+        source_sha256="2" * 64,
+        acquisition_key="review-amendment",
+        source_published_at_utc="2027-01-20T08:00:00+00:00",
+    )
+
+    result = search_tenders(database, query="TEST/CHRONOLOGY/001")[0]
+    event_key = result["deadline_alert_event_key"]
+    assert event_key
 
     with pytest.raises(ValueError, match="event_key"):
         record_deadline_alert_review(
@@ -215,11 +221,9 @@ def test_review_log_is_append_only_and_rejects_invalid_input(tmp_path):
             reviewer="reviewer",
         )
 
-    result = search_tenders(database, query="TEST/CHRONOLOGY/001")[0]
-    fake_key = "2" * 64
     record_deadline_alert_review(
         database,
-        event_key=fake_key,
+        event_key=event_key,
         review_status="acknowledged",
         reviewer="reviewer",
     )
@@ -231,7 +235,7 @@ def test_review_log_is_append_only_and_rejects_invalid_input(tmp_path):
             "DELETE FROM deadline_alert_reviews WHERE event_key = ?",
         ):
             with pytest.raises(sqlite3.IntegrityError):
-                connection.execute(statement, (fake_key,))
+                connection.execute(statement, (event_key,))
             connection.rollback()
     finally:
         connection.close()

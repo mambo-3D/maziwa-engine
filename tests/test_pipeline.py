@@ -197,6 +197,7 @@ def test_amended_tender_survives_two_complete_ingestion_events(tmp_path):
         evidence_root=evidence_root,
         database_path=database,
         acquisition_key="amendment-event-one",
+        source_published_at_utc="2026-12-20T08:00:00+00:00",
     )
 
     # Second acquisition: amended deadline.
@@ -205,6 +206,7 @@ def test_amended_tender_survives_two_complete_ingestion_events(tmp_path):
         evidence_root=evidence_root,
         database_path=database,
         acquisition_key="amendment-event-two",
+        source_published_at_utc="2026-12-22T08:00:00+00:00",
     )
 
     # Both source files must have independent evidence fingerprints.

@@ -112,10 +112,16 @@ def test_close_before_includes_timestamps_on_the_requested_date(tmp_path):
 
 def test_search_shows_latest_amended_deadline_and_flags_change(tmp_path):
     database = tmp_path / "maziwa.db"
-    _save_amendment(database, close_at="2027-01-15",
-                    source_sha256="b" * 64, acquisition_key="original-publication")
-    _save_amendment(database, close_at="2027-01-22",
-                    source_sha256="c" * 64, acquisition_key="later-amendment")
+    _save_amendment(
+        database, close_at="2027-01-15",
+        source_sha256="b" * 64, acquisition_key="original-publication",
+        source_published_at_utc="2026-12-20T08:00:00+00:00",
+    )
+    _save_amendment(
+        database, close_at="2027-01-22",
+        source_sha256="c" * 64, acquisition_key="later-amendment",
+        source_published_at_utc="2026-12-22T08:00:00+00:00",
+    )
     results = search_tenders(database, query="TEST/ROAD/AMENDED-001")
     assert len(results) == 1
     assert results[0]["close_at"] == "2027-01-22"
