@@ -280,3 +280,21 @@ Use `--include-history` to include earlier observations. Omit `--output` or
 use `--output -` to write CSV to standard output. Create the destination
 directory first. Review deadline-change signals against the preserved source
 documents before treating them as confirmed amendments.
+
+
+## Read-only evidence integrity audit
+
+Run the V4 evidence audit to compare every registered source fingerprint and
+byte size with its content-addressed object. The audit also reports missing,
+corrupt, unregistered (orphaned), and incorrectly placed objects. It opens the
+SQLite database read-only and never deletes or repairs evidence.
+
+```bash
+python audit_evidence.py \
+  --database data/maziwa.db \
+  --evidence-root evidence
+```
+
+Exit status is zero only when every registered object verifies and no orphaned
+or malformed object paths are found. Review the JSON report before taking any
+manual corrective action; do not automatically delete orphaned evidence.

@@ -45,9 +45,7 @@ def test_audit_passes_for_matching_registered_evidence(tmp_path):
     assert result["orphaned_objects"] == []
     assert result["database_read_only"] is True
     assert result["evidence_store_modified"] is False
-    assert digest in result["verified_objects"] if isinstance(
-        result["verified_objects"], list
-    ) else result["verified_objects"] == 1
+    assert result["verified_objects"] == 1
 
 
 def test_audit_reports_missing_registered_evidence(tmp_path):
