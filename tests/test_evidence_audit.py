@@ -3,6 +3,7 @@
 import hashlib
 import sqlite3
 
+from maziwa.ingestion.sqlite_store import create_sighting_tables
 from maziwa.preservation.audit import audit_evidence
 
 
@@ -15,20 +16,16 @@ def _fixture(tmp_path, content=b"preserved evidence"):
 
     database = tmp_path / "maziwa.db"
     with sqlite3.connect(database) as connection:
+        create_sighting_tables(connection)
         connection.execute(
             """
-            CREATE TABLE source_files (
-                source_id INTEGER PRIMARY KEY,
-                source_sha256 TEXT NOT NULL,
-                source_size_bytes INTEGER NOT NULL
+            INSERT INTO source_files (
+                source_sha256, source_size_bytes, stored_at_utc
             )
-            """
+            VALUES (?, ?, ?)
+            """,
+            (digest, len(content), "2026-12-30T00:00:00+00:00"),
         )
-        connection.execute(
-            "INSERT INTO source_files(source_sha256, source_size_bytes) VALUES (?, ?)",
-            (digest, len(content)),
-        )
-        connection.execute("PRAGMA user_version = 4")
     return database, root, path, digest
 
 
@@ -42,7 +39,10 @@ def test_audit_passes_for_matching_registered_evidence(tmp_path):
     assert result["verified_objects"] == 1
     assert result["missing_objects"] == []
     assert result["corrupt_objects"] == []
-    assert result["orphaned_objects"] == []
+    assert result["unregistered_objects"] == []
+    assert result["schema_errors"] == []
+    assert result["integrity_check"] == "ok"
+    assert result["foreign_key_violations"] == []
     assert result["database_read_only"] is True
     assert result["evidence_store_modified"] is False
     assert result["verified_objects"] == 1
@@ -78,8 +78,9 @@ def test_audit_reports_orphaned_evidence_without_deleting_it(tmp_path):
 
     result = audit_evidence(database, root)
 
-    assert result["ok"] is False
-    assert result["orphaned_objects"] == [orphan_digest]
+    assert result["ok"] is True
+    assert result["unregistered_objects"] == [orphan_digest]
+    assert "unregistered_evidence_objects_present" in result["warnings"]
     assert orphan.read_bytes() == orphan_content
     assert path.is_file()
 
@@ -105,3 +106,70 @@ def test_audit_rejects_non_v4_database(tmp_path):
     import pytest
     with pytest.raises(RuntimeError, match="requires V4"):
         audit_evidence(database, root)
+
+
+
+def test_audit_detects_missing_storage_protection_trigger_after_tamper(tmp_path):
+    database, root, _, _ = _fixture(tmp_path)
+
+    # Simulate an attacker removing the update guard and changing a deadline.
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TRIGGER tender_sightings_no_update")
+        source_id = connection.execute(
+            "SELECT source_id FROM source_files"
+        ).fetchone()[0]
+        connection.execute(
+            """
+            INSERT INTO tender_sightings (
+                source_id, source_row, tender_ref, title, close_at
+            )
+            VALUES (?, 2, ?, ?, ?)
+            """,
+            (source_id, "TEST/001", "Fictional road works", "2027-01-15"),
+        )
+        connection.execute(
+            "UPDATE tender_sightings SET close_at = ? WHERE tender_ref = ?",
+            ("2027-02-15", "TEST/001"),
+        )
+
+    result = audit_evidence(database, root)
+
+    assert result["ok"] is False
+    assert any(
+        "tender_sightings_no_update" in error
+        for error in result["schema_errors"]
+    )
+    assert result["record_fingerprint_verification"].startswith("unavailable_")
+
+
+def test_audit_does_not_count_registered_symlink_as_verified(tmp_path):
+    database, root, path, _ = _fixture(tmp_path)
+    original = tmp_path / "external-evidence"
+    original.write_bytes(path.read_bytes())
+    path.unlink()
+    path.symlink_to(original)
+
+    result = audit_evidence(database, root)
+
+    assert result["ok"] is False
+    assert result["verified_objects"] == 0
+    assert str(path) in result["invalid_object_paths"]
+
+
+def test_audit_checks_foreign_key_consistency(tmp_path):
+    database, root, _, _ = _fixture(tmp_path)
+
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            """
+            INSERT INTO tender_sightings (
+                source_id, source_row, tender_ref, title
+            )
+            VALUES (9999, 2, 'BROKEN/001', 'Fictional broken reference')
+            """
+        )
+
+    result = audit_evidence(database, root)
+
+    assert result["ok"] is False
+    assert result["foreign_key_violations"]

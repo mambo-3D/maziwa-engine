@@ -284,10 +284,13 @@ documents before treating them as confirmed amendments.
 
 ## Read-only evidence integrity audit
 
-Run the V4 evidence audit to compare every registered source fingerprint and
-byte size with its content-addressed object. The audit also reports missing,
-corrupt, unregistered (orphaned), and incorrectly placed objects. It opens the
-SQLite database read-only and never deletes or repairs evidence.
+Run the V4 evidence audit to verify registered source fingerprints and byte
+sizes, SQLite integrity, foreign-key consistency, required schema objects and
+the exact storage-protection trigger definitions. It also reports missing,
+corrupt, unregistered, and incorrectly placed objects. Unregistered objects
+are warnings rather than automatic failures because another database or an
+interrupted import may legitimately refer to them. The audit opens SQLite
+read-only and never deletes or repairs evidence.
 
 ```bash
 python audit_evidence.py \
@@ -295,6 +298,12 @@ python audit_evidence.py \
   --evidence-root evidence
 ```
 
-Exit status is zero only when every registered object verifies and no orphaned
-or malformed object paths are found. Review the JSON report before taking any
-manual corrective action; do not automatically delete orphaned evidence.
+Exit status is zero when database-scoped checks pass, even if unregistered
+objects are reported as warnings. Review the JSON report before any manual
+corrective action; never automatically delete unregistered evidence.
+
+**Limit:** V4 does not store independently anchored tender-row fingerprints.
+Trigger verification detects missing or altered enforcement triggers, but it
+cannot prove that historical row values were not changed while a trigger was
+absent and later restored. A future schema version needs a separately anchored
+record-integrity design to make that stronger claim.

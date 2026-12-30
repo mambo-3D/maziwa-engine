@@ -2,9 +2,11 @@
 Maziwa Intelligence Engine
 Read-only Evidence Integrity Audit
 
-Verify that every V4 source_files row resolves to the expected
-content-addressed object, and report missing, corrupt, and orphaned files.
-This audit never writes to the database or evidence store.
+Verify registered V4 evidence objects, database integrity, foreign keys,
+and the exact storage-protection trigger definitions. Report valid
+unregistered objects as warnings; never delete or repair evidence.
+
+V4 does not contain independently anchored tender-row fingerprints.
 """
 
 from __future__ import annotations
@@ -13,6 +15,8 @@ import hashlib
 import re
 import sqlite3
 from pathlib import Path
+
+from maziwa.ingestion.sqlite_store import _verify_storage_schema
 
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -35,10 +39,12 @@ def _object_path(root: Path, digest: str) -> Path:
 
 def audit_evidence(database_path: Path, evidence_root: Path) -> dict:
     """
-    Audit registered V4 evidence against its on-disk content-addressed object.
+    Audit registered V4 evidence and database enforcement structures.
 
-    The SQLite database is opened in read-only mode. Evidence objects are
-    opened only for reading. Orphaned objects are reported, never deleted.
+    The database is opened read-only. Evidence objects are opened only for
+    reading. Valid objects absent from this database are warnings, not
+    integrity failures: another database or an interrupted import may
+    legitimately refer to them.
     """
     database_path = Path(database_path).expanduser().resolve()
     evidence_root = Path(evidence_root).expanduser().resolve()
@@ -50,6 +56,14 @@ def audit_evidence(database_path: Path, evidence_root: Path) -> dict:
 
     uri = database_path.as_uri() + "?mode=ro"
     connection = sqlite3.connect(uri, uri=True)
+    connection.row_factory = sqlite3.Row
+
+    schema_errors: list[str] = []
+    integrity_errors: list[str] = []
+    foreign_key_violations: list[dict] = []
+    rows: list[tuple] = []
+    version = None
+
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version != _SCHEMA_VERSION:
@@ -57,21 +71,45 @@ def audit_evidence(database_path: Path, evidence_root: Path) -> dict:
                 f"Evidence audit requires V4 database; found version {version}."
             )
 
+        # Verify required tables, columns, and exact trigger definitions.
+        try:
+            _verify_storage_schema(connection)
+        except (RuntimeError, sqlite3.Error) as error:
+            schema_errors.append(str(error))
+
+        integrity_results = [
+            row[0] for row in connection.execute("PRAGMA integrity_check")
+        ]
+        if integrity_results != ["ok"]:
+            integrity_errors.extend(str(item) for item in integrity_results)
+
+        for table_name, rowid, parent, foreign_key_id in connection.execute(
+            "PRAGMA foreign_key_check"
+        ):
+            foreign_key_violations.append({
+                "table": table_name,
+                "rowid": rowid,
+                "parent": parent,
+                "foreign_key_id": foreign_key_id,
+            })
+
         columns = {
             row[1]
             for row in connection.execute("PRAGMA table_info(source_files)")
         }
         required = {"source_sha256", "source_size_bytes"}
-        if not required.issubset(columns):
-            raise RuntimeError("V4 source_files table is missing required columns.")
-
-        rows = connection.execute(
-            """
-            SELECT source_sha256, source_size_bytes
-            FROM source_files
-            ORDER BY source_sha256
-            """
-        ).fetchall()
+        if required.issubset(columns):
+            rows = connection.execute(
+                """
+                SELECT source_sha256, source_size_bytes
+                FROM source_files
+                ORDER BY source_sha256
+                """
+            ).fetchall()
+        else:
+            schema_errors.append(
+                "source_files table is missing required audit columns."
+            )
     finally:
         connection.close()
 
@@ -90,7 +128,11 @@ def audit_evidence(database_path: Path, evidence_root: Path) -> dict:
                 "reason": "duplicate_source_fingerprint",
             })
             continue
-        if not isinstance(expected_size, int) or expected_size < 0:
+        if (
+            isinstance(expected_size, bool)
+            or not isinstance(expected_size, int)
+            or expected_size < 0
+        ):
             invalid_records.append({
                 "sha256": digest,
                 "reason": "invalid_source_size",
@@ -102,12 +144,22 @@ def audit_evidence(database_path: Path, evidence_root: Path) -> dict:
     corrupt: list[dict] = []
     size_mismatches: list[dict] = []
     verified: list[str] = []
+    invalid_paths: list[str] = []
 
     for digest, expected_size in registered.items():
         path = _object_path(evidence_root, digest)
-        if not path.is_file():
+
+        # Never follow a symlink while verifying a registered evidence object.
+        if path.is_symlink():
+            invalid_paths.append(str(path))
+            continue
+        if not path.exists():
             missing.append(digest)
             continue
+        if not path.is_file():
+            invalid_paths.append(str(path))
+            continue
+
         actual_hash, actual_size = _hash_file(path)
         if actual_hash != digest:
             corrupt.append({
@@ -125,17 +177,16 @@ def audit_evidence(database_path: Path, evidence_root: Path) -> dict:
             continue
         verified.append(digest)
 
-    # Enumerate files under the canonical object directory. Unexpected
-    # paths and unregistered objects are reported, never modified.
+    # Enumerate canonical objects. Unregistered objects are not deleted and
+    # do not fail this database-scoped integrity check.
     object_root = evidence_root / "sha256"
-    orphaned: list[str] = []
-    invalid_paths: list[str] = []
-    discovered: set[str] = set()
+    unregistered: list[str] = []
 
     if object_root.exists():
         for path in object_root.rglob("*"):
             if not path.is_file() and not path.is_symlink():
                 continue
+
             relative = path.relative_to(object_root).parts
             if (
                 len(relative) != 3
@@ -148,35 +199,52 @@ def audit_evidence(database_path: Path, evidence_root: Path) -> dict:
             ):
                 invalid_paths.append(str(path))
                 continue
+
             digest = relative[2]
-            discovered.add(digest)
             if digest not in registered:
-                orphaned.append(digest)
+                unregistered.append(digest)
     else:
         invalid_paths.append(str(object_root))
 
     missing.sort()
-    orphaned.sort()
-    invalid_paths.sort()
+    unregistered.sort()
+    invalid_paths = sorted(set(invalid_paths))
     verified.sort()
 
+    warnings = []
+    if unregistered:
+        warnings.append("unregistered_evidence_objects_present")
+
     ok = not (
-        missing or corrupt or size_mismatches
-        or orphaned or invalid_paths or invalid_records
+        missing
+        or corrupt
+        or size_mismatches
+        or invalid_paths
+        or invalid_records
+        or schema_errors
+        or integrity_errors
+        or foreign_key_violations
     )
 
     return {
         "ok": ok,
         "schema_version": version,
+        "integrity_check": "ok" if not integrity_errors else integrity_errors,
+        "foreign_key_violations": foreign_key_violations,
+        "schema_errors": schema_errors,
         "registered_sources": len(rows),
         "registered_fingerprints_valid": len(registered),
         "verified_objects": len(verified),
         "missing_objects": missing,
         "corrupt_objects": corrupt,
         "size_mismatches": size_mismatches,
-        "orphaned_objects": orphaned,
+        "unregistered_objects": unregistered,
         "invalid_database_records": invalid_records,
         "invalid_object_paths": invalid_paths,
+        "warnings": warnings,
+        "record_fingerprint_verification": (
+            "unavailable_v4_schema_has_no_independently_anchored_row_fingerprints"
+        ),
         "database_read_only": True,
         "evidence_store_modified": False,
     }
