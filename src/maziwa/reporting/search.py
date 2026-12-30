@@ -335,6 +335,8 @@ def _search(
                     lower(trim(tender_ref)) AS tender_ref_key,
                     lower(trim(COALESCE(procuring_entity, ''))) AS entity_key,
                     COUNT(*) AS observation_count,
+                    COUNT(DISTINCT NULLIF(trim(close_at), ''))
+                        AS distinct_deadline_count,
                     MAX(chronology_order) AS max_chronology_order,
                     COUNT(DISTINCT chronology_basis) AS chronology_basis_count
                 FROM ranked_sightings
@@ -387,7 +389,18 @@ def _search(
                         WHEN m.largest_tie_count > 1
                             THEN 'AMBIGUOUS'
                         ELSE 'ORDERED'
-                    END AS chronology_status
+                    END AS chronology_status,
+                    CASE
+                        WHEN m.observation_count > 1
+                         AND (
+                            m.max_chronology_order IS NULL
+                            OR m.chronology_basis_count > 1
+                            OR m.largest_tie_count > 1
+                         )
+                         AND m.distinct_deadline_count > 1
+                            THEN 1
+                        ELSE 0
+                    END AS unresolved_deadline_conflict
                 FROM ranked_sightings AS r
                 JOIN metrics_with_ties AS m
                   ON m.tender_ref_key = lower(trim(r.tender_ref))
@@ -506,6 +519,14 @@ def _search(
             )
             result["deadline_alert_review_note"] = (
                 review["review_note"] if review else None
+            )
+            result["unresolved_deadline_conflict"] = bool(
+                result.get("unresolved_deadline_conflict")
+            )
+            result["human_review_required"] = bool(
+                result["deadline_alert_pending"]
+                or result.get("deadline_changed")
+                or result["unresolved_deadline_conflict"]
             )
 
             basis = result.get("alert_chronology_basis")

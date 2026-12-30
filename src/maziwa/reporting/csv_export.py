@@ -23,6 +23,7 @@ REPORT_COLUMNS = (
     "chronology_basis",
     "chronology_status",
     "deadline_changed",
+    "unresolved_deadline_conflict",
     "deadline_alert_event_key",
     "deadline_alert_pending",
     "deadline_alert_review_status",
@@ -79,10 +80,20 @@ def write_tender_report(results: list[dict], output: TextIO) -> int:
             for column in REPORT_COLUMNS
         }
         alert_pending = bool(result.get("deadline_alert_pending"))
+        unresolved_conflict = bool(
+            result.get("unresolved_deadline_conflict")
+        )
         row["deadline_alert_pending"] = "yes" if alert_pending else "no"
+        row["unresolved_deadline_conflict"] = (
+            "yes" if unresolved_conflict else "no"
+        )
         row["human_review_required"] = (
             "yes"
-            if alert_pending or result.get("deadline_changed")
+            if (
+                alert_pending
+                or result.get("deadline_changed")
+                or unresolved_conflict
+            )
             else "no"
         )
         writer.writerow(row)

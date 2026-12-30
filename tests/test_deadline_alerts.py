@@ -1,5 +1,7 @@
 """V4 chronology ordering and persistent deadline-alert review tests."""
 
+import csv
+import io
 import sqlite3
 
 import pytest
@@ -9,6 +11,7 @@ from maziwa.ingestion.sqlite_store import (
     create_sighting_tables,
     save_sightings,
 )
+from maziwa.reporting.csv_export import write_tender_report
 from maziwa.reporting.deadline_reviews import record_deadline_alert_review
 from maziwa.reporting.search import search_open_tenders, search_tenders
 
@@ -352,3 +355,68 @@ def test_v3_database_upgrades_to_v4_without_losing_evidence(tmp_path):
         assert STORAGE_SCHEMA_VERSION == 4
     finally:
         connection.close()
+
+
+
+def test_unresolved_conflicting_deadlines_require_human_review_and_csv_flag(tmp_path):
+    database = tmp_path / "maziwa.db"
+
+    # Both observations have the same tender publication date and no
+    # source publication/retrieval timestamps, so their ordering is ambiguous.
+    _save(
+        database,
+        deadline="2027-01-15",
+        source_sha256="5" * 64,
+        acquisition_key="undated-deadline-one",
+        source_published_at_utc=None,
+        source_retrieved_at_utc=None,
+    )
+    _save(
+        database,
+        deadline="2027-01-22",
+        source_sha256="6" * 64,
+        acquisition_key="undated-deadline-two",
+        source_published_at_utc=None,
+        source_retrieved_at_utc=None,
+    )
+
+    results = search_tenders(database, query="TEST/CHRONOLOGY/001")
+
+    assert len(results) == 2
+    assert {row["chronology_status"] for row in results} == {"AMBIGUOUS"}
+    assert all(row["deadline_changed"] == 0 for row in results)
+    assert all(row["deadline_alert_pending"] is False for row in results)
+    assert all(row["unresolved_deadline_conflict"] is True for row in results)
+    assert all(row["human_review_required"] is True for row in results)
+
+    output = io.StringIO()
+    write_tender_report(results, output)
+    exported = list(csv.DictReader(io.StringIO(output.getvalue())))
+
+    assert len(exported) == 2
+    assert all(row["unresolved_deadline_conflict"] == "yes" for row in exported)
+    assert all(row["human_review_required"] == "yes" for row in exported)
+
+
+def test_unresolved_history_with_matching_deadlines_does_not_create_conflict(tmp_path):
+    database = tmp_path / "maziwa.db"
+
+    for digest, acquisition_key in (
+        ("7" * 64, "same-deadline-one"),
+        ("8" * 64, "same-deadline-two"),
+    ):
+        _save(
+            database,
+            deadline="2027-01-15",
+            source_sha256=digest,
+            acquisition_key=acquisition_key,
+            source_published_at_utc=None,
+            source_retrieved_at_utc=None,
+        )
+
+    results = search_tenders(database, query="TEST/CHRONOLOGY/001")
+
+    assert len(results) == 2
+    assert {row["chronology_status"] for row in results} == {"AMBIGUOUS"}
+    assert all(row["unresolved_deadline_conflict"] is False for row in results)
+    assert all(row["human_review_required"] is False for row in results)
