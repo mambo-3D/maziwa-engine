@@ -78,7 +78,7 @@ _ROAD_WORK_ACTION_RE = re.compile(rf"\b(?:{_ROAD_ACTION})\b", flags=re.IGNORECAS
 # Three intervening words catches "grading and gravelling of Example Access Road"
 # without treating "construction of classroom near main road" as road work.
 _ACTION_TO_ROAD_RE = re.compile(
-    rf"\b(?:{_ROAD_ACTION})\b(?:[\s,;:/-]+[\w'-]+){{0,3}}"
+    rf"\b(?:{_ROAD_ACTION})\b(?:[\s,;:/-]+[\w'-]+){{0,4}}"
     rf"[\s,;:/-]+{_ROAD_ASSET}",
     flags=re.IGNORECASE,
 )
@@ -160,7 +160,16 @@ def classify_road_work(title: object) -> RoadWorkAssessment:
     incidental_location = (
         _INCIDENTAL_ROAD_REFERENCE_RE.search(text) is not None
     )
-    if incidental_location and not direct_road_context:
+    # A non-road facility near a road is an incidental location reference.
+    # Do not let a generic action before that phrase (for example, "construction
+    # of a classroom near the main road") override the location-only signal.
+    # An explicit road-to-action phrase such as "road rehabilitation" remains
+    # eligible because the road itself is the object of the work.
+    explicit_road_action = (
+        _ROAD_TO_ACTION_RE.search(text) is not None
+        or _ROAD_WORKS_RE.search(text) is not None
+    )
+    if incidental_location and not explicit_road_action:
         return RoadWorkAssessment(
             RoadWorkCategory.NOT_ROAD_WORK,
             "The road is used as a location reference for another facility.",
