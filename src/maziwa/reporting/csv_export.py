@@ -13,6 +13,10 @@ from typing import TextIO
 REPORT_COLUMNS = (
     "tender_ref",
     "title",
+    "road_work_classification",
+    "road_work_reason",
+    "road_work_classification_basis",
+    "road_work_review_required",
     "procuring_entity",
     "procurement_method",
     "procurement_category",
@@ -88,6 +92,9 @@ def write_tender_report(results: list[dict], output: TextIO) -> int:
             result.get("evidence_integrity_status") or "NOT_CHECKED"
         )
         row["evidence_integrity_status"] = integrity_status
+        row["road_work_review_required"] = (
+            "yes" if result.get("road_work_review_required") else "no"
+        )
         row["deadline_alert_pending"] = "yes" if alert_pending else "no"
         row["unresolved_deadline_conflict"] = (
             "yes" if unresolved_conflict else "no"

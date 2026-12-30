@@ -85,6 +85,9 @@ def test_pipeline_preserves_extracts_stores_and_searches(tmp_path):
     assert found[0]["tender_ref"] == "TEST/ROAD/001"
     assert found[0]["source_sha256"] == result.evidence.sha256
     assert found[0]["acquisition_count"] == 1
+    assert found[0]["road_work_classification"] == "DIRECT_ROAD_WORK"
+    assert found[0]["road_work_classification_basis"] == "TITLE_ONLY"
+    assert found[0]["road_work_review_required"] is True
 
 
 def test_same_acquisition_key_is_a_safe_retry(tmp_path):

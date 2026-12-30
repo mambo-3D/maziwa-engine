@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+from maziwa.ingestion.road_classifier import classify_road_work
 from maziwa.preservation.verification import verify_evidence_object
 
 
@@ -512,6 +513,15 @@ def _search(
         evidence_status_cache = {}
         for sqlite_row in rows:
             result = dict(sqlite_row)
+
+            # Classification is derived from the preserved title, not stored
+            # as a verified fact in the immutable observation.
+            road_assessment = classify_road_work(result.get("title"))
+            result["road_work_classification"] = road_assessment.category.value
+            result["road_work_reason"] = road_assessment.reason
+            result["road_work_classification_basis"] = "TITLE_ONLY"
+            result["road_work_review_required"] = road_assessment.is_candidate
+
             event_key = _deadline_event_key(result)
             review = latest_reviews.get(event_key) if event_key else None
 

@@ -188,3 +188,57 @@ def test_reader_respects_an_explicit_candidate_limit(tmp_path):
     records = read_road_tender_candidates(evidence.storage_path, limit=2)
 
     assert len(records) == 2
+
+
+
+def test_reader_classifies_road_related_works_and_excludes_incidental_locations(tmp_path):
+    source = tmp_path / "classified-candidates.xlsx"
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.append([
+        "tender_ref",
+        "title",
+        "Pe",
+        "Procurement Method",
+        "Procurement Category",
+        "close_at",
+        "published_at",
+        "addendum_added",
+    ])
+
+    rows = [
+        ("TEST/ROAD/010", "Grading and graveling of Example Access Road", "Works"),
+        ("TEST/BRIDGE/011", "Construction of a bridge over Example River", "Works"),
+        ("TEST/SIGNS/012", "Supply of road safety signs", "Works"),
+        ("TEST/SCHOOL/013", "Construction of classroom near main road", "Works"),
+        ("TEST/GOODS/014", "Construction of access road", "Goods"),
+    ]
+    for tender_ref, title, category in rows:
+        worksheet.append([
+            tender_ref,
+            title,
+            "Example County",
+            "Open Tender",
+            category,
+            "2027-02-01",
+            "2026-12-20",
+            "No",
+        ])
+
+    workbook.save(source)
+    workbook.close()
+
+    evidence = EvidenceStore(tmp_path / "evidence").preserve(source)
+    records = read_road_tender_candidates(evidence.storage_path)
+
+    assert [record["tender_ref"] for record in records] == [
+        "TEST/ROAD/010",
+        "TEST/BRIDGE/011",
+        "TEST/SIGNS/012",
+    ]
+    assert [record["road_work_classification"] for record in records] == [
+        "DIRECT_ROAD_WORK",
+        "RELATED_INFRASTRUCTURE",
+        "POSSIBLE_MATCH",
+    ]
+    assert all(record["road_work_reason"] for record in records)
