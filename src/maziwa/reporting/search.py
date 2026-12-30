@@ -140,7 +140,8 @@ def _search(
         # evidence of the deadline conflict and is labelled as such.
         clauses.append(
             "("
-            "s.tender_status IN ('OPEN', 'UNKNOWN') "
+            "(s.latest_rank = 1 AND "
+            "s.tender_status IN ('OPEN', 'UNKNOWN')) "
             "OR ("
             + uncertain_chronology
             + " AND EXISTS ("
