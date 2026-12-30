@@ -25,6 +25,12 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Path to an existing V3 SQLite database.",
     )
+    parser.add_argument(
+        "--evidence-root",
+        type=Path,
+        default=Path("evidence"),
+        help="Content-addressed evidence root used to verify report sources.",
+    )
     parser.add_argument("--query", help="Search tender reference, title or entity.")
     parser.add_argument("--procuring-entity", help="Filter by procuring entity.")
     parser.add_argument("--category", help="Exact procurement category filter.")
@@ -81,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         results = search_open_tenders(
             args.database,
             as_of=args.as_of,
+            evidence_root=args.evidence_root,
             query=args.query,
             procuring_entity=args.procuring_entity,
             procurement_category=args.category,
@@ -93,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
         results = search_tenders(
             args.database,
             query=args.query,
+            evidence_root=args.evidence_root,
             procuring_entity=args.procuring_entity,
             procurement_category=args.category,
             close_before=args.close_before,

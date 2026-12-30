@@ -50,7 +50,14 @@ for tender in results:
     print("Acquisitions:", tender["acquisition_count"])
 ```
 
-Search requires a V4 database and opens it in SQLite read-only mode.
+Search requires a V4 database and opens it in SQLite read-only mode. When
+`evidence_root` is supplied, each unique evidence object referenced by the
+returned rows is checked against its stored SHA-256 and byte size. Without it,
+results are labelled `NOT_CHECKED` and require human review. The report CLI
+defaults to `--evidence-root evidence` and includes
+`evidence_integrity_status` in CSV. Missing, corrupt, unreadable, or invalid
+paths are flagged rather than silently presented as verified. This checks the
+source bytes, not historical database-row authenticity.
 
 
 ## Open-tender report
@@ -263,8 +270,8 @@ of an official addendum; a human must verify the underlying source documents.
 
 Search results can be exported as CSV without changing the V4 evidence database.
 The report includes source fingerprints, acquisition counts, the latest closing
-date, the previous observed closing date, and a human-review flag when a
-deadline change is detected.
+date, the previous observed closing date, evidence-integrity status, and a
+human-review flag for deadline conflicts or evidence that is not verified.
 
 Write a report to a new file (existing files are never overwritten):
 

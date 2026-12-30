@@ -250,6 +250,51 @@ def test_open_tender_search_rejects_non_iso_as_of_dates(tmp_path, as_of):
         search_open_tenders(database, as_of=as_of)
 
 
+
+def test_search_marks_evidence_not_checked_when_root_is_omitted(tmp_path):
+    database = tmp_path / "maziwa.db"
+    _database(database)
+
+    result = search_tenders(database, query="TEST/ROAD/001")[0]
+
+    assert result["evidence_integrity_status"] == "NOT_CHECKED"
+    assert result["human_review_required"] is True
+
+
+def test_search_detects_corrupt_evidence_before_reporting(tmp_path):
+    import hashlib
+
+    database = tmp_path / "maziwa.db"
+    content = b"source evidence for report verification"
+    digest = hashlib.sha256(content).hexdigest()
+    evidence_root = tmp_path / "evidence"
+    object_path = (
+        evidence_root / "sha256" / digest[:2] / digest[2:4] / digest
+    )
+    object_path.parent.mkdir(parents=True)
+    object_path.write_bytes(b"tampered source evidence")
+
+    save_sightings(
+        records=[
+            _record("VERIFY/001", "Road works", "Example County", 2)
+        ],
+        database_path=database,
+        source_file="source.xlsx",
+        source_sha256=digest,
+        source_size_bytes=len(content),
+        acquisition_key="verification-test",
+    )
+
+    result = search_tenders(
+        database,
+        query="VERIFY/001",
+        evidence_root=evidence_root,
+    )[0]
+
+    assert result["evidence_integrity_status"] == "CORRUPT"
+    assert result["human_review_required"] is True
+
+
 def test_search_is_read_only(tmp_path):
     database = tmp_path / "maziwa.db"
     _database(database)

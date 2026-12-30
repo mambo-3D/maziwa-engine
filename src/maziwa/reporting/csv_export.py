@@ -33,6 +33,7 @@ REPORT_COLUMNS = (
     "alert_previous_close_at",
     "alert_current_close_at",
     "human_review_required",
+    "evidence_integrity_status",
     "is_latest",
     "latest_status",
     "source_file",
@@ -83,6 +84,10 @@ def write_tender_report(results: list[dict], output: TextIO) -> int:
         unresolved_conflict = bool(
             result.get("unresolved_deadline_conflict")
         )
+        integrity_status = (
+            result.get("evidence_integrity_status") or "NOT_CHECKED"
+        )
+        row["evidence_integrity_status"] = integrity_status
         row["deadline_alert_pending"] = "yes" if alert_pending else "no"
         row["unresolved_deadline_conflict"] = (
             "yes" if unresolved_conflict else "no"
@@ -93,6 +98,7 @@ def write_tender_report(results: list[dict], output: TextIO) -> int:
                 alert_pending
                 or result.get("deadline_changed")
                 or unresolved_conflict
+                or integrity_status != "VERIFIED"
             )
             else "no"
         )

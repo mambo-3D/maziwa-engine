@@ -1,5 +1,6 @@
 """Tests for the read-only procurement CSV report command."""
 import csv
+import hashlib
 import io
 
 import pytest
@@ -10,6 +11,15 @@ from report_tenders import main
 
 
 def _make_database(path):
+    content = b"fictional source evidence for report tests"
+    digest = hashlib.sha256(content).hexdigest()
+    evidence_root = path.parent / "evidence"
+    object_path = (
+        evidence_root / "sha256" / digest[:2] / digest[2:4] / digest
+    )
+    object_path.parent.mkdir(parents=True)
+    object_path.write_bytes(content)
+
     record = {
         "tender_ref": "TEST/ROAD/CSV-001",
         "title": "Repair of rural access road",
@@ -25,13 +35,14 @@ def _make_database(path):
         records=[record],
         database_path=path,
         source_file="fictional-source.xlsx",
-        source_sha256="9" * 64,
-        source_size_bytes=1024,
+        source_sha256=digest,
+        source_size_bytes=len(content),
         acquisition_key="csv-report-fixture",
         source_url="https://example.invalid/notice.xlsx",
         source_retrieved_at_utc="2026-12-20T10:00:00+00:00",
         source_terms_url="https://example.invalid/terms",
     )
+    return evidence_root
 
 
 def test_csv_report_includes_provenance_and_review_signal():
@@ -91,10 +102,11 @@ def test_csv_report_escapes_spreadsheet_formula_like_text():
 def test_report_cli_exports_csv_without_modifying_database(tmp_path):
     database = tmp_path / "maziwa.db"
     destination = tmp_path / "procurement-report.csv"
-    _make_database(database)
+    evidence_root = _make_database(database)
     database_before = database.read_bytes()
     result = main([
         "--database", str(database),
+        "--evidence-root", str(evidence_root),
         "--query", "rural access road",
         "--output", str(destination),
     ])
@@ -104,16 +116,18 @@ def test_report_cli_exports_csv_without_modifying_database(tmp_path):
     assert len(rows) == 1
     assert rows[0]["tender_ref"] == "TEST/ROAD/CSV-001"
     assert rows[0]["human_review_required"] == "no"
+    assert rows[0]["evidence_integrity_status"] == "VERIFIED"
     assert database.read_bytes() == database_before
 
 
 def test_report_cli_supports_open_tenders_and_provenance(tmp_path):
     database = tmp_path / "maziwa.db"
     destination = tmp_path / "open-tenders.csv"
-    _make_database(database)
+    evidence_root = _make_database(database)
     database_before = database.read_bytes()
     result = main([
         "--database", str(database),
+        "--evidence-root", str(evidence_root),
         "--open-tenders",
         "--as-of", "2027-01-15",
         "--output", str(destination),
@@ -131,19 +145,49 @@ def test_report_cli_supports_open_tenders_and_provenance(tmp_path):
 
 def test_report_cli_requires_as_of_for_open_tender_mode(tmp_path):
     database = tmp_path / "maziwa.db"
-    _make_database(database)
+    evidence_root = _make_database(database)
     with pytest.raises(SystemExit):
-        main(["--database", str(database), "--open-tenders"])
+        main([
+            "--database", str(database),
+            "--evidence-root", str(evidence_root),
+            "--open-tenders",
+        ])
 
 
 def test_report_cli_refuses_to_overwrite_existing_file(tmp_path):
     database = tmp_path / "maziwa.db"
     destination = tmp_path / "existing-report.csv"
-    _make_database(database)
+    evidence_root = _make_database(database)
     destination.write_text("keep this report", encoding="utf-8")
     with pytest.raises(FileExistsError):
         main([
             "--database", str(database),
+            "--evidence-root", str(evidence_root),
             "--output", str(destination),
         ])
     assert destination.read_text(encoding="utf-8") == "keep this report"
+
+
+
+def test_report_cli_marks_corrupt_evidence_and_requires_human_review(tmp_path):
+    database = tmp_path / "maziwa.db"
+    destination = tmp_path / "corrupt-evidence-report.csv"
+    evidence_root = _make_database(database)
+
+    object_path = next((evidence_root / "sha256").glob("*/*/*"))
+    object_path.write_bytes(b"tampered after ingestion")
+
+    result = main([
+        "--database", str(database),
+        "--evidence-root", str(evidence_root),
+        "--query", "rural access road",
+        "--output", str(destination),
+    ])
+
+    with destination.open(newline="", encoding="utf-8") as source:
+        rows = list(csv.DictReader(source))
+
+    assert result == 0
+    assert len(rows) == 1
+    assert rows[0]["evidence_integrity_status"] == "CORRUPT"
+    assert rows[0]["human_review_required"] == "yes"

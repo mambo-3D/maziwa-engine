@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 import sqlite3
 
+from maziwa.preservation.verification import verify_evidence_object
+
 
 def _validate_iso_date(value: str, field_name: str) -> str:
     """Validate a date-only ISO value for reproducible reporting."""
@@ -75,6 +77,7 @@ def _search(
     limit: int = 50,
     offset: int = 0,
     open_as_of: str | None = None,
+    evidence_root: Path | None = None,
 ) -> list[dict]:
     """Shared read-only query implementation for general and open reports."""
     database_path = Path(database_path)
@@ -495,6 +498,7 @@ def _search(
             latest_reviews[review["event_key"]] = dict(review)
 
         results = []
+        evidence_status_cache = {}
         for sqlite_row in rows:
             result = dict(sqlite_row)
             event_key = _deadline_event_key(result)
@@ -529,6 +533,28 @@ def _search(
                 or result["unresolved_deadline_conflict"]
             )
 
+            # Verify each distinct source object once for this result page.
+            if evidence_root is None:
+                integrity_status = "NOT_CHECKED"
+            else:
+                cache_key = (
+                    result.get("source_sha256"),
+                    result.get("source_size_bytes"),
+                )
+                if cache_key not in evidence_status_cache:
+                    evidence_status_cache[cache_key] = verify_evidence_object(
+                        evidence_root,
+                        cache_key[0],
+                        cache_key[1],
+                    )
+                integrity_status = evidence_status_cache[cache_key]
+
+            result["evidence_integrity_status"] = integrity_status
+            result["human_review_required"] = bool(
+                result["human_review_required"]
+                or integrity_status != "VERIFIED"
+            )
+
             basis = result.get("alert_chronology_basis")
             # This describes the timestamp basis used for chronology only.
             # It is not a score of source authenticity or evidence quality.
@@ -555,6 +581,7 @@ def search_tenders(
     include_history: bool = False,
     limit: int = 50,
     offset: int = 0,
+    evidence_root: Path | None = None,
 ) -> list[dict]:
     """
     Search V4 tender observations and return evidence provenance.
@@ -573,6 +600,7 @@ def search_tenders(
         include_history=include_history,
         limit=limit,
         offset=offset,
+        evidence_root=evidence_root,
     )
 
 
@@ -585,6 +613,7 @@ def search_open_tenders(
     procurement_category: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    evidence_root: Path | None = None,
 ) -> list[dict]:
     """
     Return latest open opportunities plus separately labelled unknown dates.
@@ -601,4 +630,5 @@ def search_open_tenders(
         limit=limit,
         offset=offset,
         open_as_of=as_of,
+        evidence_root=evidence_root,
     )

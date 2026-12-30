@@ -419,4 +419,6 @@ def test_unresolved_history_with_matching_deadlines_does_not_create_conflict(tmp
     assert len(results) == 2
     assert {row["chronology_status"] for row in results} == {"AMBIGUOUS"}
     assert all(row["unresolved_deadline_conflict"] is False for row in results)
-    assert all(row["human_review_required"] is False for row in results)
+    # The evidence root was not supplied, so integrity still requires review.
+    assert all(row["evidence_integrity_status"] == "NOT_CHECKED" for row in results)
+    assert all(row["human_review_required"] is True for row in results)
