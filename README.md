@@ -361,7 +361,12 @@ It returns four screening labels:
 
 The first three labels are retained by `read_road_tender_candidates()`, with
 `road_work_classification` and `road_work_reason` added to each candidate.
-They are screening results only: a matching title does not establish that the
+Search results and CSV exports derive the same fields from the stored title and
+mark the basis as `TITLE_ONLY`; `road_work_review_required` remains separate
+from evidence-integrity and deadline-review flags. This avoids a schema migration
+and does not treat a derived label as part of the preserved source observation.
+
+These are screening results only: a matching title does not establish that the
 tender is a road project, and a non-match does not prove that the source contains
 no relevant opportunity.
 

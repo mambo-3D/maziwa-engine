@@ -51,6 +51,10 @@ def test_csv_report_includes_provenance_and_review_signal():
         [{
             "tender_ref": "TEST/ROAD/CSV-001",
             "title": "Repair of rural access road",
+            "road_work_classification": "DIRECT_ROAD_WORK",
+            "road_work_reason": "A road asset is closely associated with a road-specific works action.",
+            "road_work_classification_basis": "TITLE_ONLY",
+            "road_work_review_required": True,
             "deadline_changed": 1,
             "source_sha256": "9" * 64,
             "acquisition_count": 2,
@@ -70,6 +74,9 @@ def test_csv_report_includes_provenance_and_review_signal():
     rows = list(csv.DictReader(io.StringIO(output.getvalue())))
     assert count == 1
     assert rows[0]["tender_ref"] == "TEST/ROAD/CSV-001"
+    assert rows[0]["road_work_classification"] == "DIRECT_ROAD_WORK"
+    assert rows[0]["road_work_classification_basis"] == "TITLE_ONLY"
+    assert rows[0]["road_work_review_required"] == "yes"
     assert rows[0]["deadline_changed"] == "1"
     assert rows[0]["human_review_required"] == "yes"
     assert rows[0]["source_sha256"] == "9" * 64
