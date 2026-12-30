@@ -50,7 +50,7 @@ def test_csv_report_includes_provenance_and_review_signal():
             "deadline_alert_event_key": "e" * 64,
             "deadline_alert_pending": True,
             "deadline_alert_review_status": None,
-            "deadline_alert_confidence": "HIGH",
+            "chronology_basis_confidence": "HIGH",
         }],
         output,
     )

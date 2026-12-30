@@ -28,7 +28,7 @@ REPORT_COLUMNS = (
     "deadline_alert_review_status",
     "deadline_alert_reviewer",
     "deadline_alert_reviewed_at_utc",
-    "deadline_alert_confidence",
+    "chronology_basis_confidence",
     "alert_previous_close_at",
     "alert_current_close_at",
     "human_review_required",

@@ -130,13 +130,35 @@ def _search(
         )
         parameters.append(cutoff_date)
 
+    uncertain_chronology = (
+        "s.chronology_status IN ('AMBIGUOUS', 'MIXED_BASIS', 'UNVERIFIED')"
+    )
+
     if open_as_of is not None:
-        clauses.extend((
-            "s.latest_rank = 1",
-            "s.tender_status IN ('OPEN', 'UNKNOWN')",
-        ))
+        # Keep every competing row when an unresolved tender has an
+        # OPEN or UNKNOWN candidate. An EXPIRED sibling is still useful
+        # evidence of the deadline conflict and is labelled as such.
+        clauses.append(
+            "("
+            "s.tender_status IN ('OPEN', 'UNKNOWN') "
+            "OR ("
+            + uncertain_chronology
+            + " AND EXISTS ("
+            "SELECT 1 FROM classified_rows AS candidate "
+            "WHERE lower(trim(candidate.tender_ref)) = "
+            "lower(trim(s.tender_ref)) "
+            "AND lower(trim(COALESCE(candidate.procuring_entity, ''))) = "
+            "lower(trim(COALESCE(s.procuring_entity, ''))) "
+            "AND candidate.tender_status IN ('OPEN', 'UNKNOWN')"
+            "))"
+            ")"
+        )
     elif not include_history:
-        clauses.append("s.latest_rank = 1")
+        # A deterministic ID tie-break is useful for SQL ordering only.
+        # It must never hide competing rows or claim one is authoritative.
+        clauses.append(
+            "(s.latest_rank = 1 OR " + uncertain_chronology + ")"
+        )
 
     where_sql = " WHERE " + " AND ".join(clauses) if clauses else ""
 
@@ -331,15 +353,23 @@ def _search(
                     lower(trim(COALESCE(procuring_entity, ''))),
                     chronology_order
             ),
+            tie_metrics AS (
+                SELECT
+                    tender_ref_key,
+                    entity_key,
+                    MAX(tie_count) AS largest_tie_count
+                FROM chronology_ties
+                WHERE chronology_order IS NOT NULL
+                GROUP BY tender_ref_key, entity_key
+            ),
             metrics_with_ties AS (
                 SELECT
                     m.*,
-                    COALESCE(t.tie_count, 0) AS max_order_count
+                    COALESCE(t.largest_tie_count, 0) AS largest_tie_count
                 FROM tender_metrics AS m
-                LEFT JOIN chronology_ties AS t
+                LEFT JOIN tie_metrics AS t
                   ON t.tender_ref_key = m.tender_ref_key
                  AND t.entity_key = m.entity_key
-                 AND t.chronology_order IS m.max_chronology_order
             ),
             chronology_assessed AS (
                 SELECT
@@ -353,7 +383,7 @@ def _search(
                             THEN 'UNVERIFIED'
                         WHEN m.chronology_basis_count > 1
                             THEN 'MIXED_BASIS'
-                        WHEN m.max_order_count > 1
+                        WHEN m.largest_tie_count > 1
                             THEN 'AMBIGUOUS'
                         ELSE 'ORDERED'
                     END AS chronology_status
@@ -394,8 +424,22 @@ def _search(
             output_rows AS (
                 SELECT
                     c.*,
-                    CASE WHEN c.latest_rank = 1 THEN 1 ELSE 0 END
-                        AS is_latest,
+                    CASE
+                        WHEN c.chronology_status IN (
+                            'AMBIGUOUS', 'MIXED_BASIS', 'UNVERIFIED'
+                        )
+                            THEN NULL
+                        WHEN c.latest_rank = 1 THEN 1
+                        ELSE 0
+                    END AS is_latest,
+                    CASE
+                        WHEN c.chronology_status IN (
+                            'AMBIGUOUS', 'MIXED_BASIS', 'UNVERIFIED'
+                        )
+                            THEN 'UNRESOLVED'
+                        WHEN c.latest_rank = 1 THEN 'LATEST'
+                        ELSE 'HISTORICAL'
+                    END AS latest_status,
                     CASE
                         WHEN c.chronology_status = 'ORDERED'
                          AND c.previous_sighting_id IS NOT NULL
@@ -464,7 +508,9 @@ def _search(
             )
 
             basis = result.get("alert_chronology_basis")
-            result["deadline_alert_confidence"] = {
+            # This describes the timestamp basis used for chronology only.
+            # It is not a score of source authenticity or evidence quality.
+            result["chronology_basis_confidence"] = {
                 "SOURCE_PUBLICATION": "HIGH",
                 "SOURCE_RETRIEVAL": "MEDIUM",
                 "TENDER_PUBLICATION": "LOW",

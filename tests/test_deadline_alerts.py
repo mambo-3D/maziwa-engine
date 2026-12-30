@@ -10,7 +10,7 @@ from maziwa.ingestion.sqlite_store import (
     save_sightings,
 )
 from maziwa.reporting.deadline_reviews import record_deadline_alert_review
-from maziwa.reporting.search import search_tenders
+from maziwa.reporting.search import search_open_tenders, search_tenders
 
 
 def _record(deadline, row=2, *, published_at="2026-12-20"):
@@ -82,7 +82,7 @@ def test_older_source_imported_later_does_not_become_latest(tmp_path):
     assert results[0]["chronology_basis"] == "SOURCE_PUBLICATION"
     assert results[0]["deadline_changed"] == 1
     assert results[0]["deadline_alert_pending"] is True
-    assert results[0]["deadline_alert_confidence"] == "HIGH"
+    assert results[0]["chronology_basis_confidence"] == "HIGH"
 
 
 def test_deadline_alert_stays_pending_until_reviewed(tmp_path):
@@ -166,9 +166,18 @@ def test_deadline_alert_stays_pending_until_reviewed(tmp_path):
     assert reopened["deadline_alert_review_status"] == "reopened"
 
 
-def test_ambiguous_chronology_does_not_generate_deadline_alert(tmp_path):
+def test_ambiguous_chronology_returns_all_competing_rows_without_latest(tmp_path):
     database = tmp_path / "maziwa.db"
 
+    # One older observation plus two conflicting rows with the same
+    # publication timestamp. The tie makes the whole chronology unresolved.
+    _save(
+        database,
+        deadline="2027-01-13",
+        source_sha256="e" * 64,
+        acquisition_key="older-observation",
+        source_published_at_utc="2027-01-08T08:00:00+00:00",
+    )
     _save(
         database,
         deadline="2027-01-15",
@@ -184,12 +193,75 @@ def test_ambiguous_chronology_does_not_generate_deadline_alert(tmp_path):
         source_published_at_utc="2027-01-10T08:00:00+00:00",
     )
 
-    result = search_tenders(database, query="TEST/CHRONOLOGY/001")[0]
+    results = search_tenders(database, query="TEST/CHRONOLOGY/001")
 
-    assert result["chronology_status"] == "AMBIGUOUS"
-    assert result["deadline_changed"] == 0
-    assert result["deadline_alert_event_key"] is None
-    assert result["deadline_alert_pending"] is False
+    assert len(results) == 3
+    assert {row["chronology_status"] for row in results} == {"AMBIGUOUS"}
+    assert {row["latest_status"] for row in results} == {"UNRESOLVED"}
+    assert all(row["is_latest"] is None for row in results)
+    assert all(row["deadline_changed"] == 0 for row in results)
+    assert all(row["deadline_alert_event_key"] is None for row in results)
+    assert all(row["deadline_alert_pending"] is False for row in results)
+
+
+def test_open_report_keeps_expired_competitor_visible_when_deadlines_conflict(tmp_path):
+    database = tmp_path / "maziwa.db"
+
+    _save(
+        database,
+        deadline="2027-01-14",
+        source_sha256="1" * 64,
+        acquisition_key="conflicting-expired-copy",
+        source_published_at_utc="2027-01-10T08:00:00+00:00",
+    )
+    _save(
+        database,
+        deadline="2027-01-25",
+        source_sha256="2" * 64,
+        acquisition_key="conflicting-open-copy",
+        source_published_at_utc="2027-01-10T08:00:00+00:00",
+    )
+
+    results = search_open_tenders(
+        database,
+        as_of="2027-01-15",
+        query="TEST/CHRONOLOGY/001",
+    )
+
+    assert len(results) == 2
+    assert {row["tender_status"] for row in results} == {"OPEN", "EXPIRED"}
+    assert {row["chronology_status"] for row in results} == {"AMBIGUOUS"}
+    assert {row["latest_status"] for row in results} == {"UNRESOLVED"}
+    assert all(row["is_latest"] is None for row in results)
+
+
+def test_mixed_timestamp_bases_return_all_rows_as_unresolved(tmp_path):
+    database = tmp_path / "maziwa.db"
+
+    _save(
+        database,
+        deadline="2027-01-15",
+        source_sha256="3" * 64,
+        acquisition_key="publication-basis",
+        source_published_at_utc="2027-01-10T08:00:00+00:00",
+    )
+    _save(
+        database,
+        deadline="2027-01-22",
+        source_sha256="4" * 64,
+        acquisition_key="retrieval-basis",
+        source_published_at_utc=None,
+        source_retrieved_at_utc="2027-01-12T08:00:00+00:00",
+    )
+
+    results = search_tenders(database, query="TEST/CHRONOLOGY/001")
+
+    assert len(results) == 2
+    assert {row["chronology_status"] for row in results} == {"MIXED_BASIS"}
+    assert {row["latest_status"] for row in results} == {"UNRESOLVED"}
+    assert all(row["is_latest"] is None for row in results)
+    assert all(row["deadline_changed"] == 0 for row in results)
+    assert all(row["deadline_alert_event_key"] is None for row in results)
 
 
 def test_review_log_is_append_only_and_rejects_invalid_input(tmp_path):

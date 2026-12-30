@@ -57,7 +57,7 @@ Search requires a V4 database and opens it in SQLite read-only mode.
 
 Use the dedicated open-tender search when the question is which opportunities are still open. It filters expired tenders before pagination, orders valid deadlines soonest first, and includes records with missing or unrecognised dates separately as `UNKNOWN` rather than presenting them as open.
 
-The report requires an explicit `--as-of` date. The closing date is treated at calendar-day precision, so a tender closing on the selected date remains in the report for that day. Unknown deadlines appear after dated open opportunities and require manual verification.
+The report requires an explicit `--as-of` date. The closing date is treated at calendar-day precision, so a tender closing on the selected date remains in the report for that day. Unknown deadlines appear after dated open opportunities and require manual verification. When chronology is unresolved and at least one competing observation is open or unknown, the report includes the complete competing set; an expired sibling is labelled `EXPIRED` so the deadline conflict is visible rather than hidden.
 
 ```bash
 python report_tenders.py \
@@ -67,7 +67,7 @@ python report_tenders.py \
   --output reports/open-tenders.csv
 ```
 
-The CSV includes the source filename, source URL (when recorded), worksheet row, source SHA-256, and an `OPEN` or `UNKNOWN` status. General tender search behaviour is unchanged. CSV text that could be interpreted as a spreadsheet formula is prefixed so it is treated as text.
+The CSV includes the source filename, source URL (when recorded), worksheet row, source SHA-256, and an `OPEN` or `UNKNOWN` status for ordinary results. For an unresolved chronology group with an open or unknown candidate, competing rows are all included and each deadline is classified; this can include an `EXPIRED` row that conflicts with an apparently open version. CSV text that could be interpreted as a spreadsheet formula is prefixed so it is treated as text.
 
 
 ## Observation chronology and persistent deadline alerts
@@ -225,7 +225,8 @@ differs from the preceding observation, the result includes:
 
 - `previous_close_at`: the preceding observed closing date.
 - `deadline_changed`: `1` when the closing date changed, otherwise `0`.
-- `is_latest`: `1` for the latest observation in that tender's history.
+- `is_latest`: `1` for a reliably ordered latest observation, `0` for a historical observation, and `NULL` when chronology is unresolved.
+- `latest_status`: `LATEST`, `HISTORICAL`, or `UNRESOLVED`.
 - `source_sha256` and acquisition metadata for evidence traceability.
 
 Example:
@@ -251,8 +252,11 @@ for tender in latest:
 ```
 
 To inspect every preserved version, including earlier deadlines, set
-`include_history=True`. A detected change is a review signal, not proof of an
-official addendum; a human must verify the underlying source documents.
+`include_history=True`. When any chronology tie exists in a tender's history,
+or timestamp bases are mixed or unavailable, the default search returns every
+competing observation and marks `latest_status='UNRESOLVED'`; it does not pick
+a winner using a database row ID. A detected change is a review signal, not proof
+of an official addendum; a human must verify the underlying source documents.
 
 
 ## Exporting procurement reports
