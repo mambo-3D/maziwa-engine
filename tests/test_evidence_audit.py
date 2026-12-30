@@ -88,6 +88,8 @@ def test_audit_reports_orphaned_evidence_without_deleting_it(tmp_path):
 def test_audit_reports_size_mismatch_even_when_hash_matches(tmp_path):
     database, root, _, digest = _fixture(tmp_path)
     with sqlite3.connect(database) as connection:
+        # Simulate tampering by first removing the append-only update guard.
+        connection.execute("DROP TRIGGER source_files_no_update")
         connection.execute(
             "UPDATE source_files SET source_size_bytes = source_size_bytes + 1"
         )
@@ -96,6 +98,10 @@ def test_audit_reports_size_mismatch_even_when_hash_matches(tmp_path):
 
     assert result["ok"] is False
     assert result["size_mismatches"][0]["sha256"] == digest
+    assert any(
+        "source_files_no_update" in error
+        for error in result["schema_errors"]
+    )
 
 
 def test_audit_rejects_non_v4_database(tmp_path):
