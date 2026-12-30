@@ -75,8 +75,8 @@ _ROAD_ASSET_RE = re.compile(_ROAD_ASSET, flags=re.IGNORECASE)
 _ROAD_WORK_ACTION_RE = re.compile(rf"\b(?:{_ROAD_ACTION})\b", flags=re.IGNORECASE)
 
 # The action and road asset must be close enough to indicate a likely relation.
-# Three intervening words catches "grading and gravelling of Example Access Road"
-# without treating "construction of classroom near main road" as road work.
+# Four intervening words catch "construction of the new access road".
+# Incidental facility-location references are handled separately below.
 _ACTION_TO_ROAD_RE = re.compile(
     rf"\b(?:{_ROAD_ACTION})\b(?:[\s,;:/-]+[\w'-]+){{0,4}}"
     rf"[\s,;:/-]+{_ROAD_ASSET}",
@@ -104,7 +104,7 @@ _NON_ROAD_FACILITY_RE = (
     r"staff houses?|houses?|housing units?|water tanks?|boreholes?|"
     r"administration blocks?|toilets?|latrines?|fences?)\b"
 )
-_LOCATION_WORD_RE = r"\b(?:near|along|beside|adjacent to|next to|opposite|off)\b"
+_LOCATION_WORD_RE = r"\b(?:near|along|beside|adjacent to|next to|opposite|off|close to|by|at|on|within|in the vicinity of)\b"
 _INCIDENTAL_ROAD_REFERENCE_RE = re.compile(
     rf"(?:{_NON_ROAD_FACILITY_RE}).*?(?:{_LOCATION_WORD_RE}).*?(?:{_ROAD_ASSET})"
     rf"|(?:{_LOCATION_WORD_RE}).*?(?:{_ROAD_ASSET}).*?(?:{_NON_ROAD_FACILITY_RE})",
