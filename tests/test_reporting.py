@@ -317,10 +317,32 @@ def test_search_rejects_invalid_pagination(tmp_path, kwargs):
         search_tenders(database, **kwargs)
 
 
-def test_search_rejects_non_v3_database(tmp_path):
+def test_search_rejects_non_v5_database(tmp_path):
     database = tmp_path / "legacy.db"
     connection = sqlite3.connect(database)
     connection.execute("PRAGMA user_version = 0")
     connection.close()
-    with pytest.raises(RuntimeError, match="requires V4"):
+    with pytest.raises(RuntimeError, match="requires V5"):
         search_tenders(database)
+
+
+
+def test_search_refuses_historically_tampered_records(tmp_path):
+    database = tmp_path / "maziwa.db"
+    _database(database)
+
+    # Simulate a privileged edit after bypassing the normal update guard.
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("DROP TRIGGER tender_sightings_no_update")
+        connection.execute(
+            "UPDATE tender_sightings SET title = ? WHERE tender_ref = ?",
+            ("Altered historical record", "TEST/ROAD/001"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    # A report must not present the altered row as trustworthy intelligence.
+    with pytest.raises(RuntimeError, match="record integrity verification failed"):
+        search_tenders(database, query="access road")

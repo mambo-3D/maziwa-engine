@@ -133,6 +133,16 @@ def save_candidates(
 
         connection.execute("BEGIN IMMEDIATE")
 
+        schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if schema_version == STORAGE_SCHEMA_VERSION:
+            from maziwa.preservation.record_integrity import verify_record_integrity
+            integrity_state = verify_record_integrity(connection)
+            if not integrity_state["ok"]:
+                raise RuntimeError(
+                    "Refusing legacy candidate write because the existing "
+                    f"record-integrity ledger is invalid: {integrity_state}"
+                )
+
         for record in records:
 
             tender_ref = record.get("tender_ref")
@@ -184,6 +194,13 @@ def save_candidates(
             )
 
             if cursor.rowcount == 1:
+                if schema_version == STORAGE_SCHEMA_VERSION:
+                    from maziwa.preservation.record_integrity import append_record_fingerprint
+                    append_record_fingerprint(
+                        connection,
+                        "tender_candidates",
+                        values[0],
+                    )
                 inserted += 1
             else:
                 skipped += 1
@@ -204,7 +221,7 @@ def save_candidates(
 # 4. DATABASE CONFIGURATION
 # =========================================================
 
-STORAGE_SCHEMA_VERSION = 4
+STORAGE_SCHEMA_VERSION = 5
 
 
 def _required_text(value, field_name: str) -> str:
@@ -564,13 +581,19 @@ def _storage_trigger_definitions() -> dict[str, str]:
         END
     """
 
+    # V5 adds an append-only ledger for hashes of durable database records.
+    from maziwa.preservation.record_integrity import (
+        record_integrity_trigger_definitions,
+    )
+    definitions.update(record_integrity_trigger_definitions())
+
     return definitions
 
 
 def _create_storage_triggers(
     connection: sqlite3.Connection,
 ) -> None:
-    """Create all V3 protection triggers from the shared definitions."""
+    """Create all V5 protection triggers from the shared definitions."""
 
     for trigger_sql in _storage_trigger_definitions().values():
         connection.execute(trigger_sql)
@@ -587,7 +610,7 @@ def _normalize_trigger_sql(sql: str) -> str:
 # =========================================================
 
 def _verify_storage_schema(connection: sqlite3.Connection) -> None:
-    """Verify all required V3 tables, columns and triggers."""
+    """Verify all required V5 tables, columns and triggers."""
 
     required_columns = {
         "source_files": {
@@ -642,6 +665,17 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
             "reviewer",
             "review_note",
             "reviewed_at_utc",
+        },
+
+        "record_integrity": {
+            "integrity_id",
+            "record_type",
+            "record_key",
+            "record_sha256",
+            "previous_entry_sha256",
+            "entry_sha256",
+            "integrity_origin",
+            "recorded_at_utc",
         },
     }
 
@@ -736,7 +770,7 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
 
 
 # =========================================================
-# 7. CREATE OR UPGRADE V4 STORAGE SCHEMA
+# 7. CREATE OR UPGRADE V5 STORAGE SCHEMA
 # =========================================================
 
 def create_sighting_tables(
@@ -745,21 +779,21 @@ def create_sighting_tables(
     _legacy_migration: bool = False,
 ) -> None:
     """
-    Create a fresh V4 database or upgrade an existing V2/V3 database.
+    Create a fresh V5 database or upgrade an existing V2/V3/V4 database.
 
-    V0 -> V4:
-        Create the evidence tables, chronology metadata and review log.
+    V0 -> V5:
+        Create the evidence model, review log and record-integrity ledger.
 
-    V0 legacy -> V4:
+    V0 legacy -> V5:
         Allowed only through the dedicated legacy migration process.
 
-    V2 -> V4:
-        Add V3 legacy metadata plus V4 chronology and review support.
+    V2/V3 -> V5:
+        Apply the existing V4 migration, then establish a V5 record baseline.
 
-    V3 -> V4:
-        Add source publication timestamps and the append-only review log.
+    V4 -> V5:
+        Fingerprint every existing durable record and initialize the hash chain.
 
-    V4 -> V4:
+    V5 -> V5:
         Verify the existing structure without modifying it.
 
     All schema changes are protected by a savepoint.
@@ -813,11 +847,43 @@ def create_sighting_tables(
         )
 
     # -----------------------------------------------------
-    # V4: VERIFY WITHOUT MODIFYING
+    # V5: VERIFY WITHOUT MODIFYING
     # -----------------------------------------------------
 
     if current_version == STORAGE_SCHEMA_VERSION:
         _verify_storage_schema(connection)
+        return
+
+    # -----------------------------------------------------
+    # V4 -> V5: CREATE THE BASELINE RECORD-INTEGRITY CHAIN
+    # -----------------------------------------------------
+
+    if current_version == 4:
+        connection.execute("SAVEPOINT maziwa_v5_upgrade")
+        try:
+            from maziwa.preservation.record_integrity import (
+                append_missing_record_fingerprints,
+                create_record_integrity_table,
+            )
+
+            create_record_integrity_table(connection)
+            trigger_definitions = _storage_trigger_definitions()
+            for trigger_name in (
+                "record_integrity_no_update",
+                "record_integrity_no_delete",
+                "record_integrity_no_replace",
+                "record_integrity_chain_order",
+            ):
+                connection.execute(trigger_definitions[trigger_name])
+
+            connection.execute("PRAGMA user_version = 5")
+            append_missing_record_fingerprints(connection, origin="BASELINE")
+            _verify_storage_schema(connection)
+            connection.execute("RELEASE SAVEPOINT maziwa_v5_upgrade")
+        except Exception:
+            connection.execute("ROLLBACK TO SAVEPOINT maziwa_v5_upgrade")
+            connection.execute("RELEASE SAVEPOINT maziwa_v5_upgrade")
+            raise
         return
 
     # -----------------------------------------------------
@@ -848,7 +914,10 @@ def create_sighting_tables(
                 connection.execute(trigger_definitions[trigger_name])
 
             connection.execute("PRAGMA user_version = 4")
-            _verify_storage_schema(connection)
+
+            # Keep the V4 -> V5 upgrade inside this outer savepoint. If the
+            # second stage fails, the database returns to its original version.
+            create_sighting_tables(connection)
             connection.execute("RELEASE SAVEPOINT maziwa_schema_setup")
 
         except Exception:
@@ -877,10 +946,29 @@ def create_sighting_tables(
             )
 
             _create_deadline_alert_reviews_table(connection)
-            _create_storage_triggers(connection)
+
+            # V2 may already contain some of the original storage triggers.
+            # Preserve existing ones; the final V5 schema verifier checks that
+            # every required name has the exact authoritative SQL definition.
+            existing_trigger_names = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+                )
+            }
+            for trigger_name, trigger_sql in _storage_trigger_definitions().items():
+                if (
+                    trigger_name.startswith("record_integrity_")
+                    or trigger_name in existing_trigger_names
+                ):
+                    continue
+                connection.execute(trigger_sql)
 
             connection.execute("PRAGMA user_version = 4")
-            _verify_storage_schema(connection)
+
+            # Keep the V4 -> V5 upgrade inside this outer savepoint. If the
+            # second stage fails, the database returns to its original version.
+            create_sighting_tables(connection)
             connection.execute("RELEASE SAVEPOINT maziwa_schema_setup")
 
         except Exception:
@@ -900,7 +988,7 @@ def create_sighting_tables(
         )
 
     # -----------------------------------------------------
-    # V0 -> V3 FRESH INITIALIZATION
+    # V0 -> V5 FRESH INITIALIZATION
     # -----------------------------------------------------
 
     connection.execute(
@@ -1053,23 +1141,30 @@ def create_sighting_tables(
         _create_deadline_alert_reviews_table(connection)
 
         # -------------------------------------------------
-        # CREATE ALL V4 PROTECTION TRIGGERS
+        # CREATE THE V5 RECORD-INTEGRITY LEDGER
         # -------------------------------------------------
 
-        # This helper creates all expected evidence and review triggers.
-        # Do not add separate inline CREATE TRIGGER statements.
+        from maziwa.preservation.record_integrity import (
+            append_missing_record_fingerprints,
+            create_record_integrity_table,
+        )
+        create_record_integrity_table(connection)
+
+        # -------------------------------------------------
+        # CREATE ALL V5 PROTECTION TRIGGERS
+        # -------------------------------------------------
+
         _create_storage_triggers(connection)
 
         # -------------------------------------------------
-        # SET SCHEMA VERSION
+        # SET SCHEMA VERSION AND BASELINE EXISTING RECORDS
         # -------------------------------------------------
 
-        connection.execute(
-            "PRAGMA user_version = 4"
-        )
+        connection.execute("PRAGMA user_version = 5")
+        append_missing_record_fingerprints(connection, origin="BASELINE")
 
         # -------------------------------------------------
-        # VERIFY COMPLETE V4 SCHEMA
+        # VERIFY COMPLETE V5 SCHEMA
         # -------------------------------------------------
 
         _verify_storage_schema(connection)
@@ -1095,7 +1190,7 @@ def create_sighting_tables(
         raise
 
 # =========================================================
-# 8. V4 SIGHTING STORAGE
+# 8. V5 SIGHTING STORAGE
 # =========================================================
 
 def save_sightings(
@@ -1222,6 +1317,17 @@ def save_sightings(
 
         connection.execute("BEGIN IMMEDIATE")
 
+        from maziwa.preservation.record_integrity import (
+            append_record_fingerprint,
+            verify_record_integrity,
+        )
+        integrity_state = verify_record_integrity(connection)
+        if not integrity_state["ok"]:
+            raise RuntimeError(
+                "Refusing ingestion because the existing record-integrity "
+                f"ledger is invalid: {integrity_state}"
+            )
+
         ingested_at = datetime.now(timezone.utc).isoformat()
 
         # -------------------------------------------------
@@ -1261,6 +1367,7 @@ def save_sightings(
             )
 
             source_id = cursor.lastrowid
+            append_record_fingerprint(connection, "source_files", source_id)
             sources_inserted = 1
 
         else:
@@ -1324,6 +1431,11 @@ def save_sightings(
             )
 
             acquisition_id = cursor.lastrowid
+            append_record_fingerprint(
+                connection,
+                "source_acquisitions",
+                acquisition_id,
+            )
             acquisitions_inserted = 1
 
         else:
@@ -1461,6 +1573,11 @@ def save_sightings(
                 )
 
                 sighting_id = cursor.lastrowid
+                append_record_fingerprint(
+                    connection,
+                    "tender_sightings",
+                    sighting_id,
+                )
                 sightings_inserted += 1
 
             else:
@@ -1510,6 +1627,11 @@ def save_sightings(
                         acquisition_id,
                         sighting_id,
                     ),
+                )
+                append_record_fingerprint(
+                    connection,
+                    "acquisition_sightings",
+                    (acquisition_id, sighting_id),
                 )
 
                 links_inserted += 1

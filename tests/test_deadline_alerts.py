@@ -1,4 +1,4 @@
-"""V4 chronology ordering and persistent deadline-alert review tests."""
+"""V5 chronology ordering and persistent deadline-alert review tests."""
 
 import csv
 import io
@@ -14,6 +14,7 @@ from maziwa.ingestion.sqlite_store import (
 from maziwa.reporting.csv_export import write_tender_report
 from maziwa.reporting.deadline_reviews import record_deadline_alert_review
 from maziwa.reporting.search import search_open_tenders, search_tenders
+from maziwa.preservation.record_integrity import verify_record_integrity
 
 
 def _record(deadline, row=2, *, published_at="2026-12-20"):
@@ -335,6 +336,15 @@ def test_v3_database_upgrades_to_v4_without_losing_evidence(tmp_path):
             "SELECT tender_ref, close_at, source_row FROM tender_sightings"
         ).fetchall()
 
+        ledger_triggers = connection.execute(
+            """
+            SELECT name FROM sqlite_master
+            WHERE type='trigger' AND name LIKE 'record_integrity_%'
+            """
+        ).fetchall()
+        for (trigger_name,) in ledger_triggers:
+            connection.execute(f'DROP TRIGGER "{trigger_name}"')
+        connection.execute("DROP TABLE record_integrity")
         connection.execute("DROP TABLE deadline_alert_reviews")
         connection.execute(
             "ALTER TABLE source_acquisitions DROP COLUMN source_published_at_utc"
@@ -344,7 +354,7 @@ def test_v3_database_upgrades_to_v4_without_losing_evidence(tmp_path):
 
         create_sighting_tables(connection)
 
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         assert connection.execute(
             "SELECT source_sha256 FROM source_files"
         ).fetchall() == before_hashes
@@ -352,7 +362,7 @@ def test_v3_database_upgrades_to_v4_without_losing_evidence(tmp_path):
             "SELECT tender_ref, close_at, source_row FROM tender_sightings"
         ).fetchall() == before_sightings
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert STORAGE_SCHEMA_VERSION == 4
+        assert STORAGE_SCHEMA_VERSION == 5
     finally:
         connection.close()
 
@@ -422,3 +432,113 @@ def test_unresolved_history_with_matching_deadlines_does_not_create_conflict(tmp
     # The evidence root was not supplied, so integrity still requires review.
     assert all(row["evidence_integrity_status"] == "NOT_CHECKED" for row in results)
     assert all(row["human_review_required"] is True for row in results)
+
+
+
+def test_v2_upgrade_reaches_v5_and_baselines_existing_records(tmp_path):
+    database = tmp_path / "maziwa.db"
+    _save(
+        database,
+        deadline="2027-01-15",
+        source_sha256="8" * 64,
+        acquisition_key="before-v2-upgrade",
+        source_published_at_utc="2027-01-10T08:00:00+00:00",
+    )
+
+    connection = sqlite3.connect(database)
+    try:
+        # Reconstruct the V2 shape: four evidence tables and their existing
+        # guards, but no V3/V4/V5 additions.
+        names = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger'"
+        ).fetchall()
+        for (name,) in names:
+            if (
+                name.startswith("record_integrity_")
+                or name.startswith("deadline_alert_reviews_")
+                or name.startswith("legacy_sighting_metadata_")
+            ):
+                connection.execute(f'DROP TRIGGER "{name}"')
+
+        connection.execute("DROP TABLE record_integrity")
+        connection.execute("DROP TABLE deadline_alert_reviews")
+        connection.execute("DROP TABLE legacy_sighting_metadata")
+        connection.execute(
+            "ALTER TABLE source_acquisitions DROP COLUMN source_published_at_utc"
+        )
+        connection.execute("PRAGMA user_version = 2")
+        connection.commit()
+
+        create_sighting_tables(connection)
+
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert verify_record_integrity(connection)["ok"] is True
+        assert connection.execute(
+            "SELECT COUNT(*) FROM tender_sightings"
+        ).fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_v3_to_v5_upgrade_rolls_back_if_v5_stage_fails(tmp_path):
+    database = tmp_path / "maziwa.db"
+    _save(
+        database,
+        deadline="2027-01-15",
+        source_sha256="9" * 64,
+        acquisition_key="before-failed-v3-upgrade",
+        source_published_at_utc="2027-01-10T08:00:00+00:00",
+    )
+
+    connection = sqlite3.connect(database)
+    try:
+        names = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger'"
+        ).fetchall()
+        for (name,) in names:
+            if name.startswith("record_integrity_") or name.startswith("deadline_alert_reviews_"):
+                connection.execute(f'DROP TRIGGER "{name}"')
+
+        connection.execute("DROP TABLE record_integrity")
+        connection.execute("DROP TABLE deadline_alert_reviews")
+        connection.execute(
+            "ALTER TABLE source_acquisitions DROP COLUMN source_published_at_utc"
+        )
+        connection.execute("PRAGMA user_version = 3")
+
+        # This pre-existing conflicting trigger forces V4 -> V5 to fail.
+        connection.execute(
+            """
+            CREATE TRIGGER record_integrity_no_update
+            BEFORE UPDATE ON source_files
+            BEGIN
+                SELECT 1;
+            END
+            """
+        )
+        connection.commit()
+
+        with pytest.raises(sqlite3.OperationalError, match="already exists"):
+            create_sighting_tables(connection)
+
+        # The outer V3 savepoint must undo its V4 work as well.
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
+        columns = {
+            row[1]
+            for row in connection.execute("PRAGMA table_info(source_acquisitions)")
+        }
+        assert "source_published_at_utc" not in columns
+        assert connection.execute(
+            """
+            SELECT COUNT(*) FROM sqlite_master
+            WHERE type='table' AND name='deadline_alert_reviews'
+            """
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            """
+            SELECT COUNT(*) FROM sqlite_master
+            WHERE type='table' AND name='record_integrity'
+            """
+        ).fetchone()[0] == 0
+    finally:
+        connection.close()

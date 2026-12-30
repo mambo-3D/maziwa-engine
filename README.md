@@ -25,10 +25,10 @@ Transform authorized source documents into structured, traceable and verifiable 
 ## Current capabilities
 
 - SHA-256 content-addressed evidence preservation.
-- SQLite V4 append-only evidence, acquisition and tender-sighting storage.
-- Legacy V0-to-V4 migration with transactional rollback and evidence verification.
+- SQLite V5 append-only evidence, acquisition and tender-sighting storage with historical record fingerprints.
+- Legacy V0-to-V5 migration with transactional rollback, evidence verification and record fingerprinting.
 - Excel candidate extraction from preserved workbooks.
-- Read-only V4 tender search by text, procuring entity, category and closing date.
+- Read-only V5 tender search by text, procuring entity, category and closing date.
 - Search results include source SHA-256 and acquisition history metadata.
 
 ## Search example
@@ -50,7 +50,7 @@ for tender in results:
     print("Acquisitions:", tender["acquisition_count"])
 ```
 
-Search requires a V4 database and opens it in SQLite read-only mode. When
+Search requires a V5 database and opens it in SQLite read-only mode. When
 `evidence_root` is supplied, each unique evidence object referenced by the
 returned rows is checked against its stored SHA-256 and byte size. Without it,
 results are labelled `NOT_CHECKED` and require human review. The report CLI
@@ -68,7 +68,7 @@ The report requires an explicit `--as-of` date. The closing date is treated at c
 
 ```bash
 python report_tenders.py \
-  --database data/maziwa-v4.sqlite3 \
+  --database data/maziwa-v5.sqlite3 \
   --open-tenders \
   --as-of 2027-01-15 \
   --output reports/open-tenders.csv
@@ -79,7 +79,7 @@ The CSV includes the source filename, source URL (when recorded), worksheet row,
 
 ## Observation chronology and persistent deadline alerts
 
-V4 separates three timestamps:
+The V4 chronology model separates three timestamps:
 - `source_published_at_utc`: when the exact source artifact was published or became effective, when the official source provides that information.
 - `source_retrieved_at_utc`: when Maziwa retrieved the artifact.
 - `ingested_at_utc`: when Maziwa stored the acquisition locally.
@@ -140,9 +140,9 @@ Use disposable databases for migration and integration tests. Never run experime
 - pytest
 - Git
 
-## Local end-to-end V4 ingestion
+## Local end-to-end V5 ingestion
 
-The local ingestion function connects preservation, Excel extraction, and V4 storage:
+The local ingestion function connects preservation, Excel extraction, and V5 storage:
 
 ```python
 from pathlib import Path
@@ -175,7 +175,7 @@ and safe to retry.
 
 ### Command-line import
 
-The root-level `import_tenders.py` command uses the same V4 pipeline. It no longer
+The root-level `import_tenders.py` command uses the same V5 pipeline. It no longer
 writes to the legacy `tender_candidates` table.
 
 ```bash
@@ -190,7 +190,7 @@ The acquisition key is required. Reuse it only when retrying the same acquisitio
 supply a new key for a genuinely new acquisition. The importer scans the full
 worksheet by default. An optional `--limit 25` caps the number of candidates.
 
-The importer can initialize a fresh V4 database or write to an already verified V4 database.
+The importer can initialize a fresh V5 database or write to an already verified V5 database.
 It deliberately refuses to write into a V0 database that still contains the legacy
 `tender_candidates` table. If you have a legacy database, complete the separate
 backup-and-rehearsal migration process first; do not bypass that guard.
@@ -268,7 +268,7 @@ of an official addendum; a human must verify the underlying source documents.
 
 ## Exporting procurement reports
 
-Search results can be exported as CSV without changing the V4 evidence database.
+Search results can be exported as CSV without changing the V5 evidence database.
 The report includes source fingerprints, acquisition counts, the latest closing
 date, the previous observed closing date, evidence-integrity status, and a
 human-review flag for deadline conflicts or evidence that is not verified.
@@ -289,15 +289,25 @@ directory first. Review deadline-change signals against the preserved source
 documents before treating them as confirmed amendments.
 
 
-## Read-only evidence integrity audit
+## V5 historical record integrity
 
-Run the V4 evidence audit to verify registered source fingerprints and byte
-sizes, SQLite integrity, foreign-key consistency, required schema objects and
-the exact storage-protection trigger definitions. It also reports missing,
-corrupt, unregistered, and incorrectly placed objects. Unregistered objects
-are warnings rather than automatic failures because another database or an
-interrupted import may legitimately refer to them. The audit opens SQLite
-read-only and never deletes or repairs evidence.
+V5 fingerprints every durable record in the evidence model: source files,
+acquisitions, tender sightings, acquisition-to-sighting links, migrated legacy
+metadata and deadline-review events. Each fingerprint is appended to
+`record_integrity`, which forms a SHA-256 chain. The audit recomputes record
+hashes, detects missing or orphaned fingerprints, and verifies chain order and
+entry hashes.
+
+Integrity origins distinguish how a record entered the ledger:
+
+- `BASELINE`: an existing V4 record fingerprinted during the V4-to-V5 upgrade.
+  This detects changes after the baseline; it cannot prove that the record was
+  historically untouched before the upgrade.
+- `LIVE`: a record fingerprinted in the same transaction as a normal V5
+  application write.
+- `MIGRATED`: a record created by the controlled V0-to-V5 migration.
+
+Run the read-only audit:
 
 ```bash
 python audit_evidence.py \
@@ -305,12 +315,35 @@ python audit_evidence.py \
   --evidence-root evidence
 ```
 
-Exit status is zero when database-scoped checks pass, even if unregistered
-objects are reported as warnings. Review the JSON report before any manual
-corrective action; never automatically delete unregistered evidence.
+The audit reports source-byte integrity and database-record integrity
+separately. It never repairs or deletes records. If an application write
+succeeds but its fingerprint cannot be appended, the transaction rolls back.
 
-**Limit:** V4 does not store independently anchored tender-row fingerprints.
-Trigger verification detects missing or altered enforcement triggers, but it
-cannot prove that historical row values were not changed while a trigger was
-absent and later restored. A future schema version needs a separately anchored
-record-integrity design to make that stronger claim.
+### Detached integrity checkpoints
+
+The ledger is stored inside the SQLite database. By itself, it is not an
+independent trust anchor against someone who can rewrite both the records and
+the ledger. Export a checkpoint and store it separately, ideally under
+independent write permissions or in a separately controlled retention system:
+
+```bash
+python export_record_integrity_checkpoint.py \
+  --database data/maziwa.db \
+  --output checkpoints/maziwa-2026-12-30.json
+```
+
+The exporter refuses to overwrite an existing checkpoint. Verify the database
+against a previously exported checkpoint:
+
+```bash
+python audit_evidence.py \
+  --database data/maziwa.db \
+  --evidence-root evidence \
+  --checkpoint checkpoints/maziwa-2026-12-30.json
+```
+
+A checkpoint anchors a chain prefix, so later valid ledger entries can be
+appended without invalidating the older checkpoint. The JSON checkpoint
+contains a checksum but is not digitally signed. Its protection depends on
+keeping it genuinely separate from the database and preventing unauthorized
+replacement. A person able to replace both files can replace both histories.

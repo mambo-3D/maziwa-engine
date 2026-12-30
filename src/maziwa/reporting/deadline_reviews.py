@@ -2,7 +2,7 @@
 Maziwa Intelligence Engine
 Deadline Alert Review Log
 
-Human review actions are appended to the V4 database. Review history is never
+Human review actions are appended to the V5 database. Review history is never
 updated or deleted; the most recent action determines the current alert state.
 """
 
@@ -58,12 +58,23 @@ def record_deadline_alert_review(
 
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version != 4:
+        if version != 5:
             raise RuntimeError(
-                f"Deadline review requires V4 storage; found version {version}"
+                f"Deadline review requires V5 storage; found version {version}"
             )
 
+        from maziwa.preservation.record_integrity import (
+            append_record_fingerprint,
+            verify_record_integrity,
+        )
         connection.execute("BEGIN IMMEDIATE")
+        integrity_state = verify_record_integrity(connection)
+        if not integrity_state["ok"]:
+            raise RuntimeError(
+                "Refusing deadline review because the existing record-integrity "
+                f"ledger is invalid: {integrity_state}"
+            )
+
         cursor = connection.execute(
             """
             INSERT INTO deadline_alert_reviews (
@@ -84,6 +95,11 @@ def record_deadline_alert_review(
             ),
         )
         review_id = cursor.lastrowid
+        append_record_fingerprint(
+            connection,
+            "deadline_alert_reviews",
+            review_id,
+        )
         connection.commit()
         return review_id
 

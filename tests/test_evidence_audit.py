@@ -1,10 +1,15 @@
 """Tests for Maziwa's read-only evidence integrity audit."""
 
 import hashlib
+import json
 import sqlite3
 
 from maziwa.ingestion.sqlite_store import create_sighting_tables
 from maziwa.preservation.audit import audit_evidence
+from maziwa.preservation.record_integrity import (
+    append_missing_record_fingerprints,
+    make_integrity_checkpoint,
+)
 
 
 def _fixture(tmp_path, content=b"preserved evidence"):
@@ -26,6 +31,7 @@ def _fixture(tmp_path, content=b"preserved evidence"):
             """,
             (digest, len(content), "2026-12-30T00:00:00+00:00"),
         )
+        append_missing_record_fingerprints(connection, origin="BASELINE")
     return database, root, path, digest
 
 
@@ -104,13 +110,13 @@ def test_audit_reports_size_mismatch_even_when_hash_matches(tmp_path):
     )
 
 
-def test_audit_rejects_non_v4_database(tmp_path):
+def test_audit_rejects_non_v5_database(tmp_path):
     database, root, _, _ = _fixture(tmp_path)
     with sqlite3.connect(database) as connection:
         connection.execute("PRAGMA user_version = 3")
 
     import pytest
-    with pytest.raises(RuntimeError, match="requires V4"):
+    with pytest.raises(RuntimeError, match="requires V5"):
         audit_evidence(database, root)
 
 
@@ -145,7 +151,8 @@ def test_audit_detects_missing_storage_protection_trigger_after_tamper(tmp_path)
         "tender_sightings_no_update" in error
         for error in result["schema_errors"]
     )
-    assert result["record_fingerprint_verification"].startswith("unavailable_")
+    assert result["record_fingerprint_verification"] == "failed"
+    assert result["record_integrity"]["ok"] is False
 
 
 def test_audit_does_not_count_registered_symlink_as_verified(tmp_path):
@@ -179,3 +186,29 @@ def test_audit_checks_foreign_key_consistency(tmp_path):
 
     assert result["ok"] is False
     assert result["foreign_key_violations"]
+
+
+
+def test_audit_accepts_and_checks_a_detached_checkpoint(tmp_path):
+    database, root, _, _ = _fixture(tmp_path)
+    checkpoint_path = tmp_path / "independent-checkpoint.json"
+
+    # Export the verified ledger head to a separate file.
+    with sqlite3.connect(database) as connection:
+        checkpoint = make_integrity_checkpoint(connection)
+    checkpoint_path.write_text(
+        json.dumps(checkpoint, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    result = audit_evidence(database, root, checkpoint_path=checkpoint_path)
+    assert result["ok"] is True
+    assert result["detached_checkpoint"]["provided"] is True
+    assert result["detached_checkpoint"]["ok"] is True
+
+    # A checkpoint that no longer matches its own contents must fail closed.
+    checkpoint["head_entry_sha256"] = "0" * 64
+    checkpoint_path.write_text(json.dumps(checkpoint), encoding="utf-8")
+    rejected = audit_evidence(database, root, checkpoint_path=checkpoint_path)
+    assert rejected["ok"] is False
+    assert "checkpoint_checksum_mismatch" in rejected["detached_checkpoint"]["errors"]
