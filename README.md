@@ -347,3 +347,27 @@ appended without invalidating the older checkpoint. The JSON checkpoint
 contains a checksum but is not digitally signed. Its protection depends on
 keeping it genuinely separate from the database and preventing unauthorized
 replacement. A person able to replace both files can replace both histories.
+
+
+## Road-work title classification
+
+Excel candidate extraction uses a transparent, rules-based title classifier.
+It returns four screening labels:
+
+- `DIRECT_ROAD_WORK`: a road asset is closely associated with a road-work action.
+- `RELATED_INFRASTRUCTURE`: bridge, culvert, drainage or similar works that need contextual review.
+- `POSSIBLE_MATCH`: a road reference and an activity are present, but their relationship is unclear.
+- `NOT_ROAD_WORK`: unrelated titles, including facilities that mention a road only as a nearby location.
+
+The first three labels are retained by `read_road_tender_candidates()`, with
+`road_work_classification` and `road_work_reason` added to each candidate.
+They are screening results only: a matching title does not establish that the
+tender is a road project, and a non-match does not prove that the source contains
+no relevant opportunity.
+
+The synthetic labelled regression set is in
+`tests/fixtures/road_classification_cases.json`. It covers common road terms,
+the `Rd` abbreviation, gravelling variants, bridges, culverts, drainage,
+incidental location references and obvious non-road works. It is a rule test
+set, not a statistically representative sample. Expand it with reviewed,
+lawfully obtained real-world titles before making completeness claims.

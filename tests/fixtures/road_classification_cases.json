@@ -1,0 +1,109 @@
+{
+  "description": "Synthetic labelled examples for rule regression tests; not a representative sample of all county tenders.",
+  "cases": [
+    {
+      "title": "Grading and graveling of Example Access Road",
+      "expected": "DIRECT_ROAD_WORK"
+    },
+    {
+      "title": "Re-gravelling of rural access roads",
+      "expected": "DIRECT_ROAD_WORK"
+    },
+    {
+      "title": "Routine maintenance of Rd. 12",
+      "expected": "DIRECT_ROAD_WORK"
+    },
+    {
+      "title": "Rehabilitation of county road section",
+      "expected": "DIRECT_ROAD_WORK"
+    },
+    {
+      "title": "Spot improvement of feeder roads",
+      "expected": "DIRECT_ROAD_WORK"
+    },
+    {
+      "title": "Tarmacking of Main Street",
+      "expected": "DIRECT_ROAD_WORK"
+    },
+    {
+      "title": "Pothole patching on the road section",
+      "expected": "DIRECT_ROAD_WORK"
+    },
+    {
+      "title": "Road construction and upgrading works",
+      "expected": "DIRECT_ROAD_WORK"
+    },
+    {
+      "title": "Construction of the new access road",
+      "expected": "DIRECT_ROAD_WORK"
+    },
+    {
+      "title": "Resealing of existing township roads",
+      "expected": "DIRECT_ROAD_WORK"
+    },
+    {
+      "title": "Construction of a bridge over Example River",
+      "expected": "RELATED_INFRASTRUCTURE"
+    },
+    {
+      "title": "Replacement of box culverts along River X",
+      "expected": "RELATED_INFRASTRUCTURE"
+    },
+    {
+      "title": "Desilting of roadside drainage channels",
+      "expected": "RELATED_INFRASTRUCTURE"
+    },
+    {
+      "title": "Construction of footbridge at Example Market",
+      "expected": "RELATED_INFRASTRUCTURE"
+    },
+    {
+      "title": "Improvement of storm water drainage system",
+      "expected": "RELATED_INFRASTRUCTURE"
+    },
+    {
+      "title": "Supply of road safety signs and materials",
+      "expected": "POSSIBLE_MATCH"
+    },
+    {
+      "title": "Consultancy services for supervision of road works",
+      "expected": "POSSIBLE_MATCH"
+    },
+    {
+      "title": "Construction of classroom near main road",
+      "expected": "NOT_ROAD_WORK"
+    },
+    {
+      "title": "Renovation of county offices along access road",
+      "expected": "NOT_ROAD_WORK"
+    },
+    {
+      "title": "Construction of staff houses beside feeder road",
+      "expected": "NOT_ROAD_WORK"
+    },
+    {
+      "title": "Repair of classroom roof opposite main road",
+      "expected": "NOT_ROAD_WORK"
+    },
+    {
+      "title": "Construction of water tank near access road",
+      "expected": "NOT_ROAD_WORK"
+    },
+    {
+      "title": "Supply of broadband connectivity equipment",
+      "expected": "NOT_ROAD_WORK"
+    },
+    {
+      "title": "Supply of furniture to a school close to the highway",
+      "expected": "NOT_ROAD_WORK"
+    },
+    {
+      "title": "Purchase of office computers and printers",
+      "expected": "NOT_ROAD_WORK"
+    },
+    {
+      "title": "General construction works at the county headquarters",
+      "expected": "NOT_ROAD_WORK"
+    }
+  ]
+}

@@ -4,17 +4,18 @@ Excel Tender Reader
 
 Purpose:
     Read tender records from an Excel workbook.
-    Find possible road-work tenders.
+    Find possible road-work and related-infrastructure tenders.
     Never modify the original Excel file.
 
-These are candidates for human review, not verified road projects.
+Classifications are screening signals, not verified road projects.
 """
 
 from pathlib import Path
-import re
 from typing import Any
 
 from openpyxl import load_workbook
+
+from maziwa.ingestion.road_classifier import classify_road_work
 
 
 REQUIRED_COLUMNS = (
@@ -36,9 +37,10 @@ def read_road_tender_candidates(
     """
     Read possible road-work tenders from a preserved workbook.
 
-    A record qualifies when:
-        1. Its procurement category is Works.
-        2. Its title contains 'road' or 'roads' as a whole word.
+    Only records in the Works category are considered. Titles are classified
+    as DIRECT_ROAD_WORK, RELATED_INFRASTRUCTURE, POSSIBLE_MATCH or
+    NOT_ROAD_WORK. The first three categories are retained for human review;
+    incidental road location references for unrelated facilities are excluded.
 
     By default, scan the complete worksheet. Pass a positive limit only
     when a caller deliberately wants to cap the number of candidates.
@@ -106,15 +108,15 @@ def read_road_tender_candidates(
                 record["Procurement Category"] or ""
             ).strip().casefold()
 
-            title = str(record["title"] or "").strip()
-
             if category != "works":
                 continue
 
-            # Whole-word matching prevents 'broadband' matching 'road'.
-            if re.search(r"\broads?\b", title, flags=re.IGNORECASE) is None:
+            assessment = classify_road_work(record["title"])
+            if not assessment.is_candidate:
                 continue
 
+            record["road_work_classification"] = assessment.category.value
+            record["road_work_reason"] = assessment.reason
             candidates.append(record)
 
             if limit is not None and len(candidates) >= limit:
