@@ -51,6 +51,8 @@ def test_csv_report_includes_provenance_and_review_signal():
             "deadline_alert_pending": True,
             "deadline_alert_review_status": None,
             "chronology_basis_confidence": "HIGH",
+            "is_latest": None,
+            "latest_status": "UNRESOLVED",
         }],
         output,
     )
@@ -68,6 +70,9 @@ def test_csv_report_includes_provenance_and_review_signal():
     assert rows[0]["deadline_alert_event_key"] == "e" * 64
     assert rows[0]["deadline_alert_pending"] == "yes"
     assert rows[0]["human_review_required"] == "yes"
+    assert rows[0]["chronology_basis_confidence"] == "HIGH"
+    assert rows[0]["is_latest"] == ""
+    assert rows[0]["latest_status"] == "UNRESOLVED"
 
 
 def test_csv_report_escapes_spreadsheet_formula_like_text():

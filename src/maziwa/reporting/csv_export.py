@@ -33,6 +33,7 @@ REPORT_COLUMNS = (
     "alert_current_close_at",
     "human_review_required",
     "is_latest",
+    "latest_status",
     "source_file",
     "source_url",
     "source_terms_url",

@@ -90,7 +90,7 @@ python import_tenders.py \
   --retrieved-at 2027-01-25T12:00:00+00:00
 ```
 
-When a deadline change is detected on a reliably ordered observation sequence, search returns a stable `deadline_alert_event_key` and `deadline_alert_pending`. Reacquiring unchanged source content does not clear the alert. Review decisions are appended to `deadline_alert_reviews`; the log is protected against updates and deletes.
+When a deadline change is detected on a reliably ordered observation sequence, search returns a stable `deadline_alert_event_key` and `deadline_alert_pending`. Reacquiring unchanged source content does not clear the alert. The `chronology_basis_confidence` field describes only the timestamp basis (publication, retrieval, or tender-row date); it is not a score of source authenticity or overall evidence quality. Review decisions are appended to `deadline_alert_reviews`; the log is protected against updates and deletes.
 
 Acknowledge an alert after checking its preserved evidence:
 
