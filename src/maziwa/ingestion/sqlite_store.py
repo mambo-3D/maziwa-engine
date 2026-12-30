@@ -204,7 +204,7 @@ def save_candidates(
 # 4. DATABASE CONFIGURATION
 # =========================================================
 
-STORAGE_SCHEMA_VERSION = 3
+STORAGE_SCHEMA_VERSION = 4
 
 
 def _required_text(value, field_name: str) -> str:
@@ -251,7 +251,7 @@ def _database_text(value) -> str | None:
 
 
 # =========================================================
-# 5. V3 LEGACY METADATA TABLE
+# 5. LEGACY METADATA TABLE
 # =========================================================
 
 def _create_legacy_metadata_table(
@@ -282,9 +282,41 @@ def _create_legacy_metadata_table(
 
 
 
+def _create_deadline_alert_reviews_table(
+    connection: sqlite3.Connection,
+) -> None:
+    """Create the append-only log of human deadline-alert review decisions."""
+
+    connection.execute(
+        """
+        CREATE TABLE deadline_alert_reviews (
+            review_id INTEGER PRIMARY KEY,
+            event_key TEXT NOT NULL
+                CHECK(
+                    length(event_key) = 64
+                    AND event_key NOT GLOB '*[^0-9a-f]*'
+                ),
+            review_status TEXT NOT NULL
+                CHECK(review_status IN ('acknowledged', 'dismissed', 'reopened')),
+            reviewer TEXT NOT NULL
+                CHECK(length(trim(reviewer)) > 0),
+            review_note TEXT,
+            reviewed_at_utc TEXT NOT NULL
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE INDEX deadline_alert_reviews_event_idx
+        ON deadline_alert_reviews(event_key, review_id)
+        """
+    )
+
+
 def _storage_trigger_definitions() -> dict[str, str]:
     """
-    Return the authoritative SQL definitions for all V3 triggers.
+    Return the authoritative SQL definitions for all storage protection triggers.
 
     These definitions are shared by schema creation and verification.
     """
@@ -490,6 +522,48 @@ def _storage_trigger_definitions() -> dict[str, str]:
         END
     """
 
+    # -----------------------------------------------------
+    # APPEND-ONLY DEADLINE ALERT REVIEW HISTORY
+    # -----------------------------------------------------
+
+    definitions["deadline_alert_reviews_no_update"] = """
+        CREATE TRIGGER deadline_alert_reviews_no_update
+        BEFORE UPDATE ON deadline_alert_reviews
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Deadline alert reviews are append-only'
+            );
+        END
+    """
+
+    definitions["deadline_alert_reviews_no_delete"] = """
+        CREATE TRIGGER deadline_alert_reviews_no_delete
+        BEFORE DELETE ON deadline_alert_reviews
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Deadline alert reviews are append-only'
+            );
+        END
+    """
+
+    definitions["deadline_alert_reviews_no_replace"] = """
+        CREATE TRIGGER deadline_alert_reviews_no_replace
+        BEFORE INSERT ON deadline_alert_reviews
+        WHEN EXISTS (
+            SELECT 1
+            FROM deadline_alert_reviews
+            WHERE review_id = NEW.review_id
+        )
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Deadline alert reviews are append-only'
+            );
+        END
+    """
+
     return definitions
 
 
@@ -530,6 +604,7 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
             "source_file",
             "source_url",
             "source_retrieved_at_utc",
+            "source_published_at_utc",
             "source_terms_url",
             "ingested_at_utc",
         },
@@ -558,6 +633,15 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
             "legacy_table",
             "legacy_review_status",
             "migrated_at_utc",
+        },
+
+        "deadline_alert_reviews": {
+            "review_id",
+            "event_key",
+            "review_status",
+            "reviewer",
+            "review_note",
+            "reviewed_at_utc",
         },
     }
 
@@ -652,7 +736,7 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
 
 
 # =========================================================
-# 7. CREATE OR UPGRADE STORAGE SCHEMA
+# 7. CREATE OR UPGRADE V4 STORAGE SCHEMA
 # =========================================================
 
 def create_sighting_tables(
@@ -661,18 +745,21 @@ def create_sighting_tables(
     _legacy_migration: bool = False,
 ) -> None:
     """
-    Create a fresh V3 database or upgrade an existing V2 database.
+    Create a fresh V4 database or upgrade an existing V2/V3 database.
 
-    V0 -> V3:
-        Create all five tables and all V3 protection triggers.
+    V0 -> V4:
+        Create the evidence tables, chronology metadata and review log.
 
-    V0 legacy -> V3:
+    V0 legacy -> V4:
         Allowed only through the dedicated legacy migration process.
 
-    V2 -> V3:
-        Add the fifth table and install all V3 protection triggers.
+    V2 -> V4:
+        Add V3 legacy metadata plus V4 chronology and review support.
 
-    V3 -> V3:
+    V3 -> V4:
+        Add source publication timestamps and the append-only review log.
+
+    V4 -> V4:
         Verify the existing structure without modifying it.
 
     All schema changes are protected by a savepoint.
@@ -707,7 +794,7 @@ def create_sighting_tables(
     if (
         legacy_table_exists
         and not _legacy_migration
-        and current_version != STORAGE_SCHEMA_VERSION
+        and current_version == 0
     ):
         raise RuntimeError(
             "Legacy database detected. "
@@ -726,7 +813,7 @@ def create_sighting_tables(
         )
 
     # -----------------------------------------------------
-    # V3: VERIFY WITHOUT MODIFYING
+    # V4: VERIFY WITHOUT MODIFYING
     # -----------------------------------------------------
 
     if current_version == STORAGE_SCHEMA_VERSION:
@@ -734,44 +821,71 @@ def create_sighting_tables(
         return
 
     # -----------------------------------------------------
-    # V2 -> V3 UPGRADE
+    # V3 -> V4 UPGRADE
+    # -----------------------------------------------------
+
+    if current_version == 3:
+
+        connection.execute("SAVEPOINT maziwa_schema_setup")
+
+        try:
+            # Store the authoritative publication time of the source artifact.
+            connection.execute(
+                "ALTER TABLE source_acquisitions "
+                "ADD COLUMN source_published_at_utc TEXT"
+            )
+
+            # Human review decisions are a separate append-only event log.
+            _create_deadline_alert_reviews_table(connection)
+
+            # Add only the three V4 review-log protection triggers.
+            trigger_definitions = _storage_trigger_definitions()
+            for trigger_name in (
+                "deadline_alert_reviews_no_update",
+                "deadline_alert_reviews_no_delete",
+                "deadline_alert_reviews_no_replace",
+            ):
+                connection.execute(trigger_definitions[trigger_name])
+
+            connection.execute("PRAGMA user_version = 4")
+            _verify_storage_schema(connection)
+            connection.execute("RELEASE SAVEPOINT maziwa_schema_setup")
+
+        except Exception:
+            connection.execute("ROLLBACK TO SAVEPOINT maziwa_schema_setup")
+            connection.execute("RELEASE SAVEPOINT maziwa_schema_setup")
+            raise
+
+        return
+
+    # -----------------------------------------------------
+    # V2 -> V4 UPGRADE
     # -----------------------------------------------------
 
     if current_version == 2:
 
-        connection.execute(
-            "SAVEPOINT maziwa_schema_setup"
-        )
+        connection.execute("SAVEPOINT maziwa_schema_setup")
 
         try:
-            # V2 already contains the first four tables.
-            # Create only the fifth table.
+            # V2 already contains the first four evidence tables.
             _create_legacy_metadata_table(connection)
 
-            # Install every V3 protection trigger exactly once.
+            # V4 records source publication separately from retrieval.
+            connection.execute(
+                "ALTER TABLE source_acquisitions "
+                "ADD COLUMN source_published_at_utc TEXT"
+            )
+
+            _create_deadline_alert_reviews_table(connection)
             _create_storage_triggers(connection)
 
-            # Update the version inside the savepoint.
-            connection.execute(
-                "PRAGMA user_version = 3"
-            )
-
-            # Verify before releasing the savepoint.
+            connection.execute("PRAGMA user_version = 4")
             _verify_storage_schema(connection)
-
-            connection.execute(
-                "RELEASE SAVEPOINT maziwa_schema_setup"
-            )
+            connection.execute("RELEASE SAVEPOINT maziwa_schema_setup")
 
         except Exception:
-            connection.execute(
-                "ROLLBACK TO SAVEPOINT maziwa_schema_setup"
-            )
-
-            connection.execute(
-                "RELEASE SAVEPOINT maziwa_schema_setup"
-            )
-
+            connection.execute("ROLLBACK TO SAVEPOINT maziwa_schema_setup")
+            connection.execute("RELEASE SAVEPOINT maziwa_schema_setup")
             raise
 
         return
@@ -843,6 +957,8 @@ def create_sighting_tables(
                 source_url TEXT,
 
                 source_retrieved_at_utc TEXT,
+
+                source_published_at_utc TEXT,
 
                 source_terms_url TEXT,
 
@@ -933,11 +1049,14 @@ def create_sighting_tables(
         # Its protection triggers are created centrally below.
         _create_legacy_metadata_table(connection)
 
+        # Create the V4 append-only deadline-review history.
+        _create_deadline_alert_reviews_table(connection)
+
         # -------------------------------------------------
-        # CREATE ALL V3 PROTECTION TRIGGERS
+        # CREATE ALL V4 PROTECTION TRIGGERS
         # -------------------------------------------------
 
-        # This helper creates all 16 expected triggers.
+        # This helper creates all expected evidence and review triggers.
         # Do not add separate inline CREATE TRIGGER statements.
         _create_storage_triggers(connection)
 
@@ -946,11 +1065,11 @@ def create_sighting_tables(
         # -------------------------------------------------
 
         connection.execute(
-            "PRAGMA user_version = 3"
+            "PRAGMA user_version = 4"
         )
 
         # -------------------------------------------------
-        # VERIFY COMPLETE V3 SCHEMA
+        # VERIFY COMPLETE V4 SCHEMA
         # -------------------------------------------------
 
         _verify_storage_schema(connection)
@@ -976,7 +1095,7 @@ def create_sighting_tables(
         raise
 
 # =========================================================
-# 8. V3 SIGHTING STORAGE
+# 8. V4 SIGHTING STORAGE
 # =========================================================
 
 def save_sightings(
@@ -989,6 +1108,7 @@ def save_sightings(
     source_url: str | None = None,
     source_retrieved_at_utc: str | None = None,
     source_terms_url: str | None = None,
+    source_published_at_utc: str | None = None,
 ) -> tuple[int, int, int, int, int]:
     """
     Save source content, acquisition history and tender sightings.
@@ -1059,16 +1179,25 @@ def save_sightings(
         "Source terms URL",
     )
 
-    if source_retrieved_at_utc is not None:
+    source_published_at_utc = _optional_text(
+        source_published_at_utc,
+        "Source publication timestamp",
+    )
+
+    for field_name, timestamp in (
+        ("Retrieval", source_retrieved_at_utc),
+        ("Publication", source_published_at_utc),
+    ):
+        if timestamp is None:
+            continue
 
         try:
             parsed_timestamp = datetime.fromisoformat(
-                source_retrieved_at_utc.replace("Z", "+00:00")
+                timestamp.replace("Z", "+00:00")
             )
-
         except ValueError as error:
             raise ValueError(
-                "Retrieval timestamp must use ISO-8601."
+                f"{field_name} timestamp must use ISO-8601."
             ) from error
 
         if (
@@ -1076,7 +1205,7 @@ def save_sightings(
             or parsed_timestamp.utcoffset() is None
         ):
             raise ValueError(
-                "Retrieval timestamp must include a timezone."
+                f"{field_name} timestamp must include a timezone."
             )
 
     connection = connect_database(database_path)
@@ -1155,7 +1284,8 @@ def save_sightings(
                 source_file,
                 source_url,
                 source_retrieved_at_utc,
-                source_terms_url
+                source_terms_url,
+                source_published_at_utc
 
             FROM source_acquisitions
 
@@ -1174,11 +1304,12 @@ def save_sightings(
                     source_file,
                     source_url,
                     source_retrieved_at_utc,
+                    source_published_at_utc,
                     source_terms_url,
                     ingested_at_utc
                 )
 
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     acquisition_key,
@@ -1186,6 +1317,7 @@ def save_sightings(
                     source_file,
                     source_url,
                     source_retrieved_at_utc,
+                    source_published_at_utc,
                     source_terms_url,
                     ingested_at,
                 ),
@@ -1203,6 +1335,7 @@ def save_sightings(
                 existing_url,
                 existing_retrieved_at,
                 existing_terms_url,
+                existing_published_at,
             ) = existing_acquisition
 
             if existing_source_id != source_id:
@@ -1218,12 +1351,14 @@ def save_sightings(
             original_metadata = {
                 "source_url": existing_url,
                 "source_retrieved_at_utc": existing_retrieved_at,
+                "source_published_at_utc": existing_published_at,
                 "source_terms_url": existing_terms_url,
             }
 
             incoming_metadata = {
                 "source_url": source_url,
                 "source_retrieved_at_utc": source_retrieved_at_utc,
+                "source_published_at_utc": source_published_at_utc,
                 "source_terms_url": source_terms_url,
             }
 

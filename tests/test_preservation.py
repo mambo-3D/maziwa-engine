@@ -113,3 +113,71 @@ def test_corrupted_existing_evidence_is_rejected(tmp_path):
     # Attempting to preserve the same source must detect corruption.
     with pytest.raises(ValueError, match="integrity verification"):
         store.preserve(source)
+
+
+
+def test_interrupted_staging_write_does_not_publish_partial_object_and_retry_succeeds(
+    tmp_path, monkeypatch
+):
+    """A failed source read must leave no partial canonical object."""
+
+    source = tmp_path / "notice.txt"
+    source.write_bytes(b"A larger fictional evidence document for interruption testing.")
+    evidence_root = tmp_path / "evidence"
+    store = EvidenceStore(evidence_root)
+
+    real_open = Path.open
+
+    class InterruptingReader:
+        """Return a small prefix, then simulate an interrupted source read."""
+
+        def __init__(self, stream):
+            self.stream = stream
+            self.read_count = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            self.stream.close()
+
+        def read(self, size=-1):
+            if self.read_count:
+                raise OSError("simulated source read interruption")
+
+            self.read_count += 1
+            return self.stream.read(min(size, 8) if size >= 0 else 8)
+
+    def interrupted_open(path, mode="r", *args, **kwargs):
+        stream = real_open(path, mode, *args, **kwargs)
+        if path == source and mode == "rb":
+            return InterruptingReader(stream)
+        return stream
+
+    # Interrupt the source stream after a partial read.
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", interrupted_open)
+        with pytest.raises(OSError, match="simulated source read interruption"):
+            store.preserve(source)
+
+    expected_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+    destination = (
+        evidence_root
+        / "sha256"
+        / expected_hash[:2]
+        / expected_hash[2:4]
+        / expected_hash
+    )
+
+    # The interrupted bytes must not occupy the content-addressed pathname.
+    assert not destination.exists()
+    assert list((evidence_root / ".staging").iterdir()) == []
+
+    # A normal retry must publish a complete, verifiable object.
+    result = store.preserve(source)
+    assert result.storage_path == destination
+    assert result.storage_path.read_bytes() == source.read_bytes()
+    assert result.sha256 == expected_hash
+    assert result.size_bytes == len(source.read_bytes())
+    assert result.duplicate is False
+    assert list((evidence_root / ".staging").iterdir()) == []

@@ -1,8 +1,8 @@
 """
 Maziwa Intelligence Engine
-V3 Tender Import Command
+V4 Tender Import Command
 
-Import an already-authorized local Excel workbook through the V3 pipeline.
+Import an already-authorized local Excel workbook through the V4 pipeline.
 This command does not download source files.
 """
 
@@ -16,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the command-line interface."""
 
     parser = argparse.ArgumentParser(
-        description="Preserve and import an authorized tender workbook into V3."
+        description="Preserve and import an authorized tender workbook into V4."
     )
     parser.add_argument(
         "--source",
@@ -28,7 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--database",
         type=Path,
         default=Path("data/maziwa.db"),
-        help="V3 SQLite database path.",
+        help="V4 SQLite database path.",
     )
     parser.add_argument(
         "--evidence-root",
@@ -50,6 +50,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="ISO-8601 retrieval timestamp with timezone, if known.",
     )
     parser.add_argument(
+        "--source-published-at",
+        help="ISO-8601 publication/effective timestamp of this source artifact, with timezone.",
+    )
+    parser.add_argument(
         "--terms-url",
         help="URL describing the source's access or reuse terms, if known.",
     )
@@ -62,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    """Run one V3 import and print its summary."""
+    """Run one V4 import and print its summary."""
 
     args = build_parser().parse_args()
 
@@ -73,11 +77,12 @@ def main() -> int:
         acquisition_key=args.acquisition_key,
         source_url=args.source_url,
         source_retrieved_at_utc=args.retrieved_at,
+        source_published_at_utc=args.source_published_at,
         source_terms_url=args.terms_url,
         limit=args.limit,
     )
 
-    print("\n=== MAZIWA V3 IMPORT REPORT ===")
+    print("\n=== MAZIWA V4 IMPORT REPORT ===")
     print(f"Evidence SHA-256: {result.evidence.sha256}")
     print(f"Evidence path: {result.evidence.storage_path}")
     print(f"Evidence already existed: {result.evidence.duplicate}")
@@ -87,7 +92,7 @@ def main() -> int:
     print(f"New sightings: {result.sightings_inserted}")
     print(f"New acquisition links: {result.links_inserted}")
     print(f"Existing sightings skipped: {result.sightings_skipped}")
-    print(f"V3 database: {args.database}")
+    print(f"V4 database: {args.database}")
 
     return 0
 

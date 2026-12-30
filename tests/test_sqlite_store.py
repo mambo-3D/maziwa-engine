@@ -851,7 +851,7 @@ def test_legacy_metadata_rejects_update_delete_and_replace(tmp_path):
 def test_schema_verifier_rejects_incorrect_trigger_definition(tmp_path):
     """A trigger with the right name but wrong behavior must be rejected."""
 
-    # Create a disposable V3 database with valid initial data.
+    # Create a disposable V4 database with valid initial data.
     database = tmp_path / "test.db"
     save_sightings(**make_import(database))
 
@@ -877,7 +877,7 @@ def test_schema_verifier_rejects_incorrect_trigger_definition(tmp_path):
 
         connection.commit()
 
-        # V3 initialization must detect the incorrect trigger definition.
+        # V4 initialization must detect the incorrect trigger definition.
         with pytest.raises(
             RuntimeError,
             match="trigger.*definition|invalid.*trigger",
