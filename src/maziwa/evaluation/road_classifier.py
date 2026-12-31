@@ -273,7 +273,37 @@ def evaluate_road_classifier_csv(input_path: Path) -> dict[str, Any]:
             })
 
     if not records:
-        raise ValueError("No reviewed records are available for evaluation.")
+        if not pending_count:
+            raise ValueError(
+                "The evaluation CSV contains no data rows. "
+                "Add records or regenerate the review sample."
+            )
+
+        return {
+            "report_format": "maziwa-road-classifier-evaluation-v1",
+            "status": "AWAITING_REVIEW",
+            "evaluated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "classifier": "maziwa.ingestion.road_classifier.classify_road_work",
+            "input_filename": input_path.name,
+            "reviewed_records": 0,
+            "pending_records_excluded": pending_count,
+            "evaluation_groups": [],
+            "message": (
+                "No accuracy metrics were calculated because every data row "
+                "is still PENDING. Add human-reviewed gold labels and review "
+                "metadata before evaluating."
+            ),
+            "interpretation": {
+                "candidate_labels": sorted(CANDIDATE_LABELS),
+                "required_review_fields": [
+                    "gold_label",
+                    "label_basis",
+                    "reviewer",
+                    "reviewed_at_utc",
+                    "review_status",
+                ],
+            },
+        }
 
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for record in records:
@@ -302,6 +332,7 @@ def evaluate_road_classifier_csv(input_path: Path) -> dict[str, Any]:
 
     return {
         "report_format": "maziwa-road-classifier-evaluation-v1",
+        "status": "EVALUATED",
         "evaluated_at_utc": datetime.now(timezone.utc).isoformat(),
         "classifier": "maziwa.ingestion.road_classifier.classify_road_work",
         "input_filename": input_path.name,
@@ -353,6 +384,18 @@ def main(argv: list[str] | None = None) -> int:
         with args.output.open("x", encoding="utf-8") as destination:
             destination.write(rendered)
         print(f"Evaluation report written to {args.output}")
+
+    if report["status"] == "AWAITING_REVIEW":
+        import sys
+
+        print(
+            "NOT EVALUATED: "
+            f"{report['pending_records_excluded']} rows are still PENDING. "
+            "Review at least one row before calculating classifier metrics. "
+            "No accuracy score has been produced.",
+            file=sys.stderr,
+        )
+        return 2
 
     return 0
 

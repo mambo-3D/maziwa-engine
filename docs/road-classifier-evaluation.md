@@ -137,3 +137,18 @@ The initial sample is a population baseline only to the extent that the source
 workbook itself represents the declared Works population. Record its coverage
 limitations, especially if it contains only one portal, one county or one
 time period.
+
+
+## When every sampled row is still pending
+
+A freshly generated review sample is expected to contain only `PENDING` rows.
+Running the evaluator before labelling will produce an `AWAITING_REVIEW`
+status, report the number of pending rows and calculate no accuracy metrics.
+The CLI exits with status code `2` for this expected not-yet-evaluable state;
+it does not print a Python traceback or invent labels.
+
+You do not need to label all 200 rows before the first development check.
+Review a small initial set from the `development` split, fill the required
+review fields, and leave the `holdout` rows untouched. The evaluator will
+report metrics only for the reviewed development records and count the
+remaining pending records separately. Never use holdout errors to tune rules.

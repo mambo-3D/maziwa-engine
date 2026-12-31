@@ -1,11 +1,15 @@
 """Tests for reviewed-data evaluation of the road-work classifier."""
 
 import csv
+import json
 from pathlib import Path
 
 import pytest
 
-from maziwa.evaluation.road_classifier import evaluate_road_classifier_csv
+from maziwa.evaluation.road_classifier import (
+    evaluate_road_classifier_csv,
+    main,
+)
 
 
 FIELDS = [
@@ -173,3 +177,40 @@ def test_source_group_can_appear_multiple_times_within_one_split(tmp_path):
     report = evaluate_road_classifier_csv(path)
 
     assert report["reviewed_records"] == 2
+
+
+
+def test_all_pending_rows_return_awaiting_review_without_fake_metrics(tmp_path):
+    path = tmp_path / "all-pending.csv"
+    _write_csv(path, [
+        _row("1", "Repair of rural access road", "", status="PENDING"),
+        _row("2", "Construction of a classroom", "", status="PENDING"),
+    ])
+
+    report = evaluate_road_classifier_csv(path)
+
+    assert report["status"] == "AWAITING_REVIEW"
+    assert report["reviewed_records"] == 0
+    assert report["pending_records_excluded"] == 2
+    assert report["evaluation_groups"] == []
+    assert "No accuracy metrics were calculated" in report["message"]
+
+
+def test_cli_reports_pending_state_without_traceback_and_saves_json(tmp_path, capsys):
+    path = tmp_path / "all-pending.csv"
+    output = tmp_path / "reports" / "evaluation.json"
+    _write_csv(path, [
+        _row("1", "Repair of rural access road", "", status="PENDING"),
+    ])
+
+    result = main(["--input", str(path), "--output", str(output)])
+
+    captured = capsys.readouterr()
+    saved = json.loads(output.read_text(encoding="utf-8"))
+
+    assert result == 2
+    assert "NOT EVALUATED" in captured.err
+    assert "1 rows are still PENDING" in captured.err
+    assert saved["status"] == "AWAITING_REVIEW"
+    assert saved["reviewed_records"] == 0
+    assert saved["evaluation_groups"] == []
