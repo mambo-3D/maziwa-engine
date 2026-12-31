@@ -1,85 +1,92 @@
-# Critic audit: Maziwa road-classifier dataset reconciliation
+# Critic audit: Maziwa road-classifier dataset reconciliation v2
 
-You are reviewing a proposed data-integrity feature in the Maziwa Intelligence Engine. Review the implementation on branch \`feature/road-classifier-reconciliation\`, based on \`feature/road-classifier-evaluation\`.
+Review branch `feature/road-classifier-reconciliation`. Do not modify the repository. Audit the implementation and report findings only.
 
-## Scope
+## Files in scope
 
-Inspect these files and their interaction with the existing evaluation system:
+- `src/maziwa/evaluation/reconciliation.py`
+- `src/maziwa/evaluation/sampling.py`
+- `reconcile_road_classifier_reviews.py`
+- `tests/test_road_classifier_reconciliation.py`
+- `tests/test_road_classifier_sampling.py`
+- `src/maziwa/evaluation/road_classifier.py`
+- `src/maziwa/reporting/csv_export.py`
+- `docs/road-classifier-evaluation.md`
 
-- \`src/maziwa/evaluation/reconciliation.py\`
-- \`reconcile_road_classifier_reviews.py\`
-- \`tests/test_road_classifier_reconciliation.py\`
-- \`src/maziwa/evaluation/road_classifier.py\`
-- \`src/maziwa/evaluation/sampling.py\`
-- \`docs/road-classifier-evaluation.md\`
+## Problem context
 
-Do not modify the repository. Produce a review only.
+Two independently sampled pending CSVs previously contained 400 rows, 359 shared-universe source groups, 41 groups duplicated across files, and 17 group-level split conflicts. The same 41 groups also had identical normalized titles and the same procuring entity. Those historical files were generated with an older sampler and must not be used with the revised strict schema.
 
-## Problem being solved
-
-Two local review CSVs were independently sampled from two procurement workbooks. Each contains 200 pending rows. The observed comparison found:
-
-- 41 shared \`source_group\` values;
-- all 41 shared groups had identical case/whitespace-normalized titles;
-- 24 shared groups had the same split;
-- 17 shared groups crossed the split boundary, with one copy in development and one in holdout;
-- all sampled rows were pending, so no accuracy estimate exists yet.
-
-The source workbooks and CSVs are local and must not be uploaded or committed. Treat these figures as a scenario to test the logic against, not as constants in the implementation.
+The new sampler includes procuring_entity and creates source_group from normalized procuring entity plus normalized tender reference. If either identity field is missing, it isolates the row using source workbook SHA-256, worksheet and row. The workbooks and sample CSVs are local; do not ask for or upload them.
 
 ## Intended invariants
 
-1. Original review CSVs must remain unchanged.
-2. \`source_group\` is the grouping boundary for split isolation.
-3. If any source assigns a group to \`holdout\`, the reconciled group must be \`holdout\` everywhere. This is a conservative leakage-prevention policy.
-4. A group assigned to both \`REPRESENTATIVE\` and \`CHALLENGE\` must fail closed; the tool must not choose one cohort silently.
-5. Duplicate observations are identified by \`source_group\` plus case/whitespace-normalized title.
-6. Identical duplicate observations may collapse only when review annotations agree. All input record IDs and source references must remain in the audit.
-7. Different titles in one tender family must remain separate observations but share one final split.
-8. Duplicate record IDs must be rejected.
-9. Output files must not overwrite input or pre-existing output files.
-10. The reconciled CSV must be valid input to the existing evaluator and must not contain a tender group in multiple split/cohort partitions.
-11. Every resolution must be reproducible and auditable from input fingerprints, original splits, final split assignments, and preserved source references.
-12. Pending rows must remain pending. Reconciliation must never create or infer gold labels.
+1. Original input CSVs are never modified or overwritten.
+2. A tender family is identified by source_group generated from normalized procuring entity plus normalized tender reference.
+3. Missing procuring entity or tender reference produces a source-scoped isolated group; do not guess identity.
+4. All records sharing a source_group share one split.
+5. All records with an identical case/whitespace-normalized title share one split, even when their source_group, entity or cohort differs. This protects the title-only classifier from same-title development/holdout leakage.
+6. Same-title records from distinct source groups/entities remain distinct observations; same-title records in different cohorts stay in their original cohorts.
+7. Holdout wins across source-group and title-linked components.
+8. Any reviewed development record that would move into holdout causes reconciliation to fail closed.
+9. Deduplicate only the same source_group + normalized title observation.
+10. Duplicate observations merge only when review annotations agree. Timestamp offsets denoting the same instant compare equal. Different labels, bases, reviewers, statuses, or notes must not be silently merged.
+11. A source_group with multiple normalized procuring entities or multiple cohorts is rejected.
+12. Duplicate headers, unknown columns, malformed CSV quoting, embedded field newlines, extra cells and missing cells are rejected.
+13. Formula-like CSV text is neutralized for spreadsheet use, while the JSON audit retains the source values.
+14. All input record IDs, source references, entities, labels, review metadata and notes are preserved in the audit.
+15. Outputs do not overwrite pre-existing files; an exception or KeyboardInterrupt during writes removes outputs already created by that run.
+16. The reconciled CSV is accepted by the current evaluator without changing evaluator semantics.
+17. Pending rows remain pending; reconciliation never creates labels or accuracy metrics.
+18. Audit and canonical observation selection are independent of input argument order.
 
-## Review questions
+## Attack scenarios to reproduce with synthetic CSVs
 
-- Is the holdout-wins algorithm correct for all combinations of source splits and group sizes?
-- Does the deduplication key accidentally merge distinct observations, or preserve duplicates that should be treated as the same tender observation?
-- Are annotation conflicts handled safely, including reviewed versus pending, adjudicated versus reviewed, different labels, review bases, reviewers, timestamps, and notes?
-- Are cohort conflicts and invalid input metadata rejected consistently?
-- Can input argument order change the canonical record or output CSV?
-- Are source references and non-canonical record IDs preserved in the audit for every collapsed observation?
-- Are the JSON audit and summary sufficient to reconstruct why every group was assigned its final split?
-- Are the reported counts mathematically sound for duplicates, unique groups, unique observations, conflicting groups, and remapped records?
-- Can failures leave partial output artifacts or overwrite any user data?
-- Are CSV encoding, blank values, malformed rows, unexpected columns, path collisions, and duplicate inputs handled safely?
-- Can the reconciled CSV pass the current evaluator without changing the evaluator's semantics?
-- Do the tests cover meaningful boundary cases, not just the happy path?
-- Is the documentation honest about what source_group can and cannot prove?
+- Same normalized title under two references, one development and one holdout.
+- Same title across representative and challenge cohorts.
+- Same tender reference under two procuring entities.
+- Blank tender references in two different workbooks with the same worksheet and row numbers.
+- Missing entity but populated tender reference.
+- Reviewed development row forced into holdout by a same-group or same-title link.
+- Quoted and unquoted malformed quote sequences; quoted multiline field.
+- Duplicate split header, unknown extra county column, extra row cell and missing row cell.
+- Duplicate observation with conflicting label, reviewer, timestamp or notes.
+- Equivalent timestamps written as Z and +00:00.
+- Formula-like title, entity and notes fields.
+- KeyboardInterrupt during second output and disk failure during third output.
+- Same title across cohorts; verify records remain separate but share the split.
+- Run the reconciled CSV through the existing evaluator.
+- Reverse input argument order and compare canonical rows, audit components and source provenance.
 
-## Required review format
+## Questions for the review
 
-Start with an overall verdict: \`APPROVE\`, \`APPROVE WITH CHANGES\`, or \`REJECT\`.
+- Is source_group derivation safe and reproducible for all identity-field combinations?
+- Does exact-title linking close all direct title leakage paths, including transitive links across several tender groups?
+- Can normalization create false title matches or miss obvious same-title variants?
+- Is the holdout-wins policy applied consistently through all connected title components?
+- Does reviewed-row protection detect every reassignment, including transitive title links?
+- Is the observation identity key sound when same tender families have multiple title variants?
+- Does entity-aware grouping avoid merging separate procuring entities while still linking their identical titles for split purposes?
+- Is the CSV parser genuinely fail-closed for the malformed examples?
+- Is spreadsheet formula neutralization effective without materially altering classifier behavior?
+- Are all source record IDs, original assignments, source references and annotations recoverable from audit JSON?
+- Can partial writes survive any ordinary exception, disk error or interruption?
+- Do summary counts distinguish group-level conflicts from title-linked split conflicts correctly?
+- Does the evaluator accept reviewed and pending reconciled rows with the extra procuring_entity column?
+- Are the tests asserting important behavior rather than only implementation details?
 
-Then list findings ordered by severity:
+## Output format
 
-- \`P0\`: data loss, silent leakage, or materially false evaluation.
-- \`P1\`: important correctness, provenance, or safety defect.
-- \`P2\`: edge-case, maintainability, or missing-test issue.
-- \`P3\`: minor clarity or documentation improvement.
+Start with APPROVE, APPROVE WITH CHANGES, or REJECT.
 
-For every finding include:
-- file and function/line range;
-- concrete failure scenario;
-- why it matters;
-- a minimal remediation;
-- a regression test that should be added.
+Order findings by severity:
+- P0: data loss, silent split leakage, materially false evaluation.
+- P1: important identity, provenance, or data-integrity defect.
+- P2: edge case, test gap, or maintainability issue.
+- P3: minor clarity issue.
 
-Do not report style preferences as correctness defects. Do not assume the existing test suite passed unless CI evidence is available. Do not claim this tool establishes classifier accuracy: its purpose is dataset reconciliation and leakage prevention only.
+For every finding, provide file/function/line, reproducible scenario, impact, minimal remediation and a regression test.
 
-Finish with:
-1. the top three changes required before merge;
-2. any additional tests you consider essential;
-3. whether the current implementation is safe to use on the two local pending CSVs after the required fixes.
+Do not report stylistic preferences as correctness defects. Distinguish code defects from limitations that can only be checked against the private local workbooks. Do not claim market accuracy.
 
+Finish with the three highest-priority remaining changes and whether the revised sampler plus reconciliation tool are safe to use on newly regenerated pending samples.
