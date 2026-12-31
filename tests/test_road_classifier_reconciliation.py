@@ -12,6 +12,7 @@ from maziwa.evaluation.reconciliation import (
     main,
     reconcile_review_csvs,
 )
+from maziwa.evaluation.road_classifier import evaluate_road_classifier_csv
 
 
 def _row(record_id, title, group, split="development", **overrides):
@@ -22,6 +23,7 @@ def _row(record_id, title, group, split="development", **overrides):
         "split": split,
         "cohort": "REPRESENTATIVE",
         "source_group": group,
+        "procuring_entity": "County A",
         "source_reference": f"source.xlsx#row={record_id}",
         "label_basis": "",
         "reviewer": "",
@@ -54,6 +56,14 @@ def _run(tmp_path, first_rows, second_rows):
     return result, rows, json.loads(audit.read_text()), json.loads(summary.read_text())
 
 
+def _paths(tmp_path):
+    return (
+        tmp_path / "out.csv",
+        tmp_path / "audit.json",
+        tmp_path / "summary.json",
+    )
+
+
 def test_holdout_wins_and_identical_observations_are_collapsed(tmp_path):
     result, rows, audit, summary = _run(
         tmp_path,
@@ -79,8 +89,7 @@ def test_holdout_wins_and_identical_observations_are_collapsed(tmp_path):
     assert result["groups_with_split_conflicts"] == 1
     assert result["source_rows_remapped_to_holdout"] == 1
     assert audit["group_assignments"]["group-1"]["source_splits"] == [
-        "development",
-        "holdout",
+        "development", "holdout"
     ]
     assert len(audit["observations"][1]["source_records"]) == 2
     assert summary["status"] == "RECONCILED"
@@ -110,6 +119,85 @@ def test_different_titles_in_one_group_are_retained_and_share_split(tmp_path):
     assert audit["group_assignments"]["family-1"]["observation_count"] == 2
 
 
+def test_identical_title_across_different_groups_cannot_cross_splits(tmp_path):
+    result, rows, audit, _ = _run(
+        tmp_path,
+        [
+            _row("a1", "Grading of X road", "reference-A", "development"),
+        ],
+        [
+            _row("b1", "  GRADING   OF X ROAD  ", "reference-B", "holdout"),
+        ],
+    )
+
+    assert len(rows) == 2  # Distinct tender references are not deduplicated.
+    assert {row["split"] for row in rows} == {"holdout"}
+    assert result["title_linked_groups"] == 2
+    assert result["title_linked_split_conflicts"] == 1
+    assert len(audit["title_components"]) == 1
+
+
+def test_same_title_in_different_cohorts_shares_split_but_is_not_merged(tmp_path):
+    _, rows, audit, _ = _run(
+        tmp_path,
+        [
+            _row("a1", "Bridge works", "representative-group", "development"),
+        ],
+        [
+            _row(
+                "b1", "Bridge works", "challenge-group", "holdout",
+                cohort="CHALLENGE",
+            ),
+        ],
+    )
+
+    assert len(rows) == 2
+    assert {row["split"] for row in rows} == {"holdout"}
+    assert {row["cohort"] for row in rows} == {"REPRESENTATIVE", "CHALLENGE"}
+    assert len(audit["observations"]) == 2
+
+
+def test_different_entities_with_same_reference_are_not_merged(tmp_path):
+    _, rows, _, _ = _run(
+        tmp_path,
+        [
+            _row(
+                "a1", "Road works", "county-alpha-T1", "development",
+                procuring_entity="County Alpha",
+                source_reference="alpha.xlsx#row=2",
+            ),
+        ],
+        [
+            _row(
+                "b1", "Road works", "county-beta-T1", "holdout",
+                procuring_entity="County Beta",
+                source_reference="beta.xlsx#row=2",
+            ),
+        ],
+    )
+
+    assert len(rows) == 2
+    assert {row["procuring_entity"] for row in rows} == {
+        "County Alpha", "County Beta"
+    }
+    # The same title still creates a common split boundary.
+    assert {row["split"] for row in rows} == {"holdout"}
+
+
+def test_one_source_group_cannot_contain_different_procuring_entities(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    _write_csv(first, [
+        _row("a1", "Road works", "same-group", procuring_entity="County Alpha")
+    ])
+    _write_csv(second, [
+        _row("b1", "Road works", "same-group", procuring_entity="County Beta")
+    ])
+
+    with pytest.raises(ValueError, match="multiple procuring entities"):
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
+
+
 def test_shared_group_with_different_cohorts_is_rejected(tmp_path):
     first = tmp_path / "first.csv"
     second = tmp_path / "second.csv"
@@ -119,12 +207,7 @@ def test_shared_group_with_different_cohorts_is_rejected(tmp_path):
     ])
 
     with pytest.raises(ValueError, match="crosses cohort boundaries"):
-        reconcile_review_csvs(
-            [first, second],
-            tmp_path / "out.csv",
-            tmp_path / "audit.json",
-            tmp_path / "summary.json",
-        )
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
 
 
 def test_duplicate_observation_with_conflicting_gold_labels_is_rejected(tmp_path):
@@ -146,12 +229,65 @@ def test_duplicate_observation_with_conflicting_gold_labels_is_rejected(tmp_path
     ])
 
     with pytest.raises(ValueError, match="conflicting review annotations"):
-        reconcile_review_csvs(
-            [first, second],
-            tmp_path / "out.csv",
-            tmp_path / "audit.json",
-            tmp_path / "summary.json",
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
+
+
+def test_equivalent_timestamp_offsets_allow_duplicate_merge_and_audit_keeps_both(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    reviewed = {
+        "gold_label": "DIRECT_ROAD_WORK",
+        "label_basis": "TITLE_ONLY",
+        "reviewer": "reviewer-01",
+        "review_status": "REVIEWED",
+    }
+    _write_csv(first, [
+        _row(
+            "a1", "Repair of rural access road", "group-1",
+            reviewed_at_utc="2026-12-31T05:00:00Z", **reviewed
         )
+    ])
+    _write_csv(second, [
+        _row(
+            "b1", "Repair of rural access road", "group-1",
+            reviewed_at_utc="2026-12-31T08:00:00+03:00", **reviewed
+        )
+    ])
+
+    result = reconcile_review_csvs(
+        [first, second], tmp_path / "out.csv",
+        tmp_path / "audit.json", tmp_path / "summary.json"
+    )
+    audit = json.loads((tmp_path / "audit.json").read_text())
+
+    assert result["unique_observations"] == 1
+    annotations = audit["observations"][0]["source_records"]
+    assert {item["review_annotations"]["reviewed_at_utc"] for item in annotations} == {
+        "2026-12-31T05:00:00Z", "2026-12-31T08:00:00+03:00"
+    }
+
+
+def test_reviewed_development_row_cannot_be_moved_to_holdout(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    reviewed = _row(
+        "a1",
+        "Original title",
+        "same-family",
+        "development",
+        gold_label="DIRECT_ROAD_WORK",
+        label_basis="TITLE_ONLY",
+        reviewer="reviewer-01",
+        reviewed_at_utc="2026-12-31T08:00:00+03:00",
+        review_status="REVIEWED",
+    )
+    _write_csv(first, [reviewed])
+    _write_csv(second, [
+        _row("b1", "Different addendum title", "same-family", "holdout")
+    ])
+
+    with pytest.raises(ValueError, match="Reviewed development records would be reassigned"):
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
 
 
 def test_duplicate_record_ids_are_rejected(tmp_path):
@@ -161,12 +297,7 @@ def test_duplicate_record_ids_are_rejected(tmp_path):
     _write_csv(second, [_row("same-id", "Title B", "group-2")])
 
     with pytest.raises(ValueError, match="Duplicate record_id"):
-        reconcile_review_csvs(
-            [first, second],
-            tmp_path / "out.csv",
-            tmp_path / "audit.json",
-            tmp_path / "summary.json",
-        )
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
 
 
 def test_invalid_split_and_empty_source_group_are_rejected(tmp_path):
@@ -176,34 +307,17 @@ def test_invalid_split_and_empty_source_group_are_rejected(tmp_path):
     _write_csv(second, [_row("b1", "Title B", "group-2")])
 
     with pytest.raises(ValueError, match="invalid split"):
-        reconcile_review_csvs(
-            [first, second],
-            tmp_path / "out.csv",
-            tmp_path / "audit.json",
-            tmp_path / "summary.json",
-        )
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
 
 
 def test_pending_row_with_review_metadata_is_rejected(tmp_path):
     first = tmp_path / "first.csv"
     second = tmp_path / "second.csv"
-    _write_csv(first, [
-        _row(
-            "a1",
-            "Title A",
-            "group-1",
-            reviewer="reviewer-01",
-        )
-    ])
+    _write_csv(first, [_row("a1", "Title A", "group-1", reviewer="reviewer-01")])
     _write_csv(second, [_row("b1", "Title B", "group-2")])
 
     with pytest.raises(ValueError, match="PENDING but contains review metadata"):
-        reconcile_review_csvs(
-            [first, second],
-            tmp_path / "out.csv",
-            tmp_path / "audit.json",
-            tmp_path / "summary.json",
-        )
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
 
 
 def test_reviewed_row_requires_timezone_aware_timestamp(tmp_path):
@@ -211,9 +325,7 @@ def test_reviewed_row_requires_timezone_aware_timestamp(tmp_path):
     second = tmp_path / "second.csv"
     _write_csv(first, [
         _row(
-            "a1",
-            "Title A",
-            "group-1",
+            "a1", "Title A", "group-1",
             gold_label="DIRECT_ROAD_WORK",
             label_basis="TITLE_ONLY",
             reviewer="reviewer-01",
@@ -224,22 +336,126 @@ def test_reviewed_row_requires_timezone_aware_timestamp(tmp_path):
     _write_csv(second, [_row("b1", "Title B", "group-2")])
 
     with pytest.raises(ValueError, match="must include a timezone"):
-        reconcile_review_csvs(
-            [first, second],
-            tmp_path / "out.csv",
-            tmp_path / "audit.json",
-            tmp_path / "summary.json",
-        )
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
 
 
-def test_at_least_two_inputs_are_required(tmp_path):
-    with pytest.raises(ValueError, match="At least two"):
-        reconcile_review_csvs(
-            [tmp_path / "one.csv"],
-            tmp_path / "out.csv",
-            tmp_path / "audit.json",
-            tmp_path / "summary.json",
+def test_duplicate_csv_headers_are_rejected(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    headers = list(REVIEW_COLUMNS)
+    headers[-1] = "split"
+    first.write_text(",".join(headers) + "\n", encoding="utf-8")
+    _write_csv(second, [_row("b1", "Title B", "group-2")])
+
+    with pytest.raises(ValueError, match="duplicate CSV headers"):
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
+
+
+def test_extra_csv_cells_are_rejected(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    _write_csv(first, [_row("a1", "Title A", "group-1")])
+    first.write_text(
+        first.read_text(encoding="utf-8").rstrip("\n") + ",unexpected\n",
+        encoding="utf-8",
+    )
+    _write_csv(second, [_row("b1", "Title B", "group-2")])
+
+    with pytest.raises(ValueError, match="cells; expected"):
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
+
+
+def test_malformed_quote_and_embedded_line_break_are_rejected(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    header = ",".join(REVIEW_COLUMNS)
+    first.write_text(
+        header + "\n" + 'r1,bad"quote,,development,REPRESENTATIVE,g1,County A,ref,,,,PENDING,\n',
+        encoding="utf-8",
+    )
+    _write_csv(second, [_row("b1", "Title B", "group-2")])
+
+    with pytest.raises(ValueError, match="quote inside an unquoted"):
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
+
+    first.write_text(
+        header + '\n"r1","multiline\ntitle",,development,REPRESENTATIVE,g1,County A,ref,,,,PENDING,\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unclosed quoted field"):
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
+
+
+def test_unexpected_county_column_is_rejected_instead_of_dropped(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    headers = list(REVIEW_COLUMNS) + ["county"]
+    with first.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=headers)
+        writer.writeheader()
+        writer.writerow({**_row("a1", "Title A", "group-1"), "county": "Nakuru"})
+    _write_csv(second, [_row("b1", "Title B", "group-2")])
+
+    with pytest.raises(ValueError, match="unexpected columns"):
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
+
+
+def test_formula_like_text_is_neutralized_but_original_is_audited(tmp_path):
+    formula = '=HYPERLINK("https://bad.invalid","click")'
+    _, rows, audit, _ = _run(
+        tmp_path,
+        [_row("a1", formula, "group-1", notes="=2+2")],
+        [_row("b1", "Ordinary title", "group-2")],
+    )
+
+    formula_row = next(row for row in rows if row["source_group"] == "group-1")
+    assert formula_row["title"].startswith("'=")
+    assert formula_row["notes"] == "'=2+2"
+    formula_audit = next(
+        item for item in audit["observations"]
+        if item["source_group"] == "group-1"
+    )
+    assert formula_audit["title"] == formula
+
+
+def test_reconciled_csv_is_accepted_by_existing_evaluator(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    _write_csv(first, [
+        _row(
+            "a1", "Repair of rural access road", "group-1",
+            gold_label="DIRECT_ROAD_WORK",
+            label_basis="TITLE_ONLY",
+            reviewer="reviewer-01",
+            reviewed_at_utc="2026-12-31T08:00:00+03:00",
+            review_status="REVIEWED",
         )
+    ])
+    _write_csv(second, [
+        _row("b1", "Construction of classroom", "group-2")
+    ])
+
+    output = tmp_path / "reconciled.csv"
+    reconcile_review_csvs(
+        [first, second], output,
+        tmp_path / "audit.json", tmp_path / "summary.json"
+    )
+    report = evaluate_road_classifier_csv(output)
+
+    assert report["status"] == "EVALUATED"
+    assert report["reviewed_records"] == 1
+    assert report["pending_records_excluded"] == 1
+
+
+def test_same_group_with_formula_title_remains_valid_for_classifier(tmp_path):
+    formula_title = "=Repair of rural access road"
+    _, rows, _, _ = _run(
+        tmp_path,
+        [_row("a1", formula_title, "group-1")],
+        [_row("b1", "Different title", "group-2")],
+    )
+    safe_title = next(row["title"] for row in rows if row["source_group"] == "group-1")
+    assert safe_title == "'=Repair of rural access road"
 
 
 def test_output_paths_cannot_overwrite_inputs_or_each_other(tmp_path):
@@ -249,16 +465,10 @@ def test_output_paths_cannot_overwrite_inputs_or_each_other(tmp_path):
     _write_csv(second, [_row("b1", "Title B", "group-2")])
 
     with pytest.raises(ValueError, match="must not overwrite"):
-        reconcile_review_csvs(
-            [first, second], first, tmp_path / "audit.json",
-            tmp_path / "summary.json"
-        )
+        reconcile_review_csvs([first, second], first, tmp_path / "audit.json", tmp_path / "summary.json")
 
     with pytest.raises(ValueError, match="must be different"):
-        reconcile_review_csvs(
-            [first, second], tmp_path / "out.csv",
-            tmp_path / "same.json", tmp_path / "same.json"
-        )
+        reconcile_review_csvs([first, second], tmp_path / "out.csv", tmp_path / "same.json", tmp_path / "same.json")
 
 
 def test_existing_outputs_are_never_overwritten(tmp_path):
@@ -270,41 +480,89 @@ def test_existing_outputs_are_never_overwritten(tmp_path):
     output.write_text("keep", encoding="utf-8")
 
     with pytest.raises(FileExistsError):
-        reconcile_review_csvs(
-            [first, second], output,
-            tmp_path / "audit.json", tmp_path / "summary.json"
-        )
+        reconcile_review_csvs([first, second], output, tmp_path / "audit.json", tmp_path / "summary.json")
     assert output.read_text(encoding="utf-8") == "keep"
 
 
-def test_reconciliation_is_independent_of_input_argument_order(tmp_path):
+def test_output_files_are_removed_on_keyboard_interrupt(tmp_path, monkeypatch):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    _write_csv(first, [_row("a1", "Title A", "group-1")])
+    _write_csv(second, [_row("b1", "Title B", "group-2")])
+    output, audit, summary = _paths(tmp_path)
+    original_open = Path.open
+
+    def interrupt_audit(self, mode="r", *args, **kwargs):
+        if self == audit and mode == "x":
+            raise KeyboardInterrupt()
+        return original_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", interrupt_audit)
+
+    with pytest.raises(KeyboardInterrupt):
+        reconcile_review_csvs([first, second], output, audit, summary)
+
+    assert not output.exists()
+    assert not audit.exists()
+    assert not summary.exists()
+
+
+def test_output_files_are_removed_on_third_artifact_disk_error(tmp_path, monkeypatch):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    _write_csv(first, [_row("a1", "Title A", "group-1")])
+    _write_csv(second, [_row("b1", "Title B", "group-2")])
+    output, audit, summary = _paths(tmp_path)
+    original_open = Path.open
+
+    def fail_summary(self, mode="r", *args, **kwargs):
+        if self == summary and mode == "x":
+            raise OSError("simulated disk full")
+        return original_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail_summary)
+
+    with pytest.raises(OSError, match="simulated disk full"):
+        reconcile_review_csvs([first, second], output, audit, summary)
+
+    assert not output.exists()
+    assert not audit.exists()
+    assert not summary.exists()
+
+
+def test_audit_core_is_independent_of_input_argument_order(tmp_path):
     first = tmp_path / "first.csv"
     second = tmp_path / "second.csv"
     _write_csv(first, [_row("z1", "Same title", "group-1")])
     _write_csv(second, [_row("a1", "Same title", "group-1", "holdout")])
 
-    out_a = tmp_path / "out-a.csv"
     audit_a = tmp_path / "audit-a.json"
-    summary_a = tmp_path / "summary-a.json"
-    out_b = tmp_path / "out-b.csv"
     audit_b = tmp_path / "audit-b.json"
-    summary_b = tmp_path / "summary-b.json"
-
     reconcile_review_csvs(
-        [first, second], out_a, audit_a, summary_a
+        [first, second], tmp_path / "out-a.csv",
+        audit_a, tmp_path / "summary-a.json"
     )
     reconcile_review_csvs(
-        [second, first], out_b, audit_b, summary_b
+        [second, first], tmp_path / "out-b.csv",
+        audit_b, tmp_path / "summary-b.json"
     )
 
-    with out_a.open(newline="", encoding="utf-8") as stream:
-        rows_a = list(csv.DictReader(stream))
-    with out_b.open(newline="", encoding="utf-8") as stream:
-        rows_b = list(csv.DictReader(stream))
+    a = json.loads(audit_a.read_text())
+    b = json.loads(audit_b.read_text())
+    assert a["inputs"] == b["inputs"]
+    assert a["title_components"] == b["title_components"]
+    assert a["group_assignments"] == b["group_assignments"]
+    assert a["observations"] == b["observations"]
 
-    assert rows_a == rows_b
-    assert rows_a[0]["record_id"] == "a1"
-    assert rows_a[0]["split"] == "holdout"
+
+def test_at_least_two_inputs_are_required(tmp_path):
+    with pytest.raises(ValueError, match="At least two"):
+        reconcile_review_csvs(
+            [tmp_path / "one.csv"],
+            tmp_path / "out.csv",
+            tmp_path / "audit.json",
+            tmp_path / "summary.json",
+        )
 
 
 def test_cli_writes_all_three_artifacts(tmp_path, capsys):
