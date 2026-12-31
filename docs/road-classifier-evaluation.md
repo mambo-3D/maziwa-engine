@@ -1,0 +1,106 @@
+# Road-classifier evaluation protocol
+
+## Purpose
+
+This protocol measures whether the title-only road-work classifier discovers relevant procurement opportunities without flooding reports with unrelated tenders.
+
+The classifier receives only the tender title. The gold label should reflect the actual procurement scope, checked against the official notice or technical specification when those are available. This lets the evaluation expose opportunities whose road-related scope is not obvious from the title.
+
+Do not describe the 26 synthetic regression examples as market-accuracy evidence.
+
+## Dataset cohorts
+
+Keep two cohorts separate:
+
+- `REPRESENTATIVE`: a defensible sample of all eligible `Works` tenders from a declared set of procuring entities and time period. Select records before running the classifier. Do not select only titles that already contain "road", "bridge", or known road keywords.
+- `CHALLENGE`: deliberately difficult examples, including misleading location mentions, spelling variants, abbreviations, drainage, bridges, mixed-scope projects and titles with weak descriptions. This is a stress test, not an estimate of market prevalence.
+
+For the representative cohort, document the population, procuring entities, time window, sampling method and exclusions. Preserve the natural class prevalence; do not rebalance it and then present its precision as a real-world estimate.
+
+## Labels
+
+Use exactly these gold labels:
+
+- `DIRECT_ROAD_WORK`: the procurement scope is physical construction, rehabilitation, maintenance or improvement of a public road, street, access road, highway or carriageway.
+- `RELATED_INFRASTRUCTURE`: the scope is bridge, footbridge, culvert, causeway, drift, road drainage or closely associated road infrastructure, but is not straightforward direct road-surface work.
+- `POSSIBLE_MATCH`: the scope is plausibly road-related (for example road-safety materials or road-work supervision) but should not be counted as a confirmed direct road construction opportunity without review.
+- `NOT_ROAD_WORK`: unrelated procurement, including facilities merely described as being near, beside or along a road.
+
+Use the official tender notice or technical scope when accessible and authorized. If only the title is available, set `label_basis=TITLE_ONLY`; if the official notice or scope was reviewed, set `label_basis=FULL_NOTICE`. Do not infer the label from the classifier's prediction.
+
+If reviewers disagree, resolve the disagreement against the source and mark the row `ADJUDICATED`. Keep the reason in `notes`. Never silently convert a pending label into an evaluated label.
+
+## Split and grouping rules
+
+Every reviewed row belongs to either `development` or `holdout`.
+
+- Use development records to inspect errors and adjust the rules.
+- Freeze holdout records before tuning. Do not tune against the holdout report.
+- Keep a tender and all its addenda, repeated observations or near-duplicate source records in one split by assigning the same `source_group`.
+- The evaluator rejects source groups that cross the development/holdout boundary.
+- If holdout results are used to change rules, retire that holdout and collect a new untouched holdout for the next measurement.
+
+## CSV format
+
+Start from [the blank CSV template](templates/road-classifier-labels.csv).
+
+Required columns:
+
+| Column | Meaning |
+|---|---|
+| `record_id` | Unique stable row identifier within this dataset |
+| `title` | Tender title passed to the classifier |
+| `gold_label` | Human-reviewed actual scope label |
+| `split` | `development` or `holdout` |
+| `cohort` | `REPRESENTATIVE` or `CHALLENGE` |
+| `source_group` | Stable tender/addendum family key used to prevent split leakage |
+| `source_reference` | Official URL or internal reference to the authorized source |
+| `label_basis` | `TITLE_ONLY` or `FULL_NOTICE` |
+| `reviewer` | Reviewer identifier, not a personal email address |
+| `reviewed_at_utc` | ISO-8601 timestamp with timezone |
+| `review_status` | `PENDING`, `REVIEWED` or `ADJUDICATED` |
+| `notes` | Optional concise reason or adjudication note |
+
+The evaluator excludes `PENDING` rows and reports how many were excluded. It validates labels, timestamps, duplicate IDs and split leakage.
+
+## Privacy, provenance and repository hygiene
+
+- Use sources you are authorized to access and retain.
+- Preserve the source document in the evidence store under the existing evidence controls.
+- The evaluation CSV should contain only the title, small review metadata and a source reference—not the full procurement pack.
+- Do not commit customer data, restricted notices, personal data, credentials or downloaded source documents.
+- Local evaluation datasets should be kept under `data/`, which is ignored by Git.
+- Keep source references sufficiently precise that a reviewer can reopen the evidence without embedding the source document in the repository.
+
+## Running the evaluation
+
+From the project root, after installing the project in editable mode:
+
+```bash
+python evaluate_road_classifier.py --input data/road-classifier-reviewed.csv
+```
+
+Save a machine-readable report without overwriting an existing report:
+
+```bash
+python evaluate_road_classifier.py \
+  --input data/road-classifier-reviewed.csv \
+  --output reports/road-classifier-evaluation.json
+```
+
+The report provides results separately for each split and cohort, including:
+
+- confusion matrix and per-class precision, recall and F1;
+- macro precision, macro recall and macro F1;
+- candidate-detection precision and recall, where the three candidate labels are positive;
+- false-candidate rate among true `NOT_ROAD_WORK` records;
+- every misclassified row with its source reference;
+- low-support warnings for classes with fewer than five evaluated records.
+
+Do not publish a single accuracy figure without the sample size, cohort, time window, population and label basis. A tiny dataset is useful for discovering bugs, not for claiming market coverage.
+
+## First practical collection
+
+Start with a representative sample selected from the full `Works` procurement population for a clearly stated county/source and period. Add a separate challenge cohort with hard positives and hard negatives. Have at least two people independently label a subset, adjudicate disagreements, and keep the holdout group untouched.
+
+The first report is a baseline. Do not invent pass thresholds before seeing the class distribution and error types.
