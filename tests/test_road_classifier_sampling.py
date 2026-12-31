@@ -101,6 +101,23 @@ def test_blank_references_are_isolated_by_workbook_fingerprint(tmp_path):
     assert first_group != second_group
 
 
+def test_missing_entity_also_forces_source_scoped_group_ids(tmp_path):
+    first_source = tmp_path / "first.xlsx"
+    second_source = tmp_path / "second.xlsx"
+    first_output = tmp_path / "first.csv"
+    second_output = tmp_path / "second.csv"
+
+    _make_workbook(first_source, [["T/9", "Road works", None, "Works"]])
+    _make_workbook(second_source, [["T/9", "Road works", None, "Works"],
+                                   ["EXTRA", "Different row", "County B", "Works"]])
+
+    first_result = prepare_review_sample(first_source, first_output, sample_groups=10)
+    second_result = prepare_review_sample(second_source, second_output, sample_groups=10)
+
+    assert first_result["source_sha256"] != second_result["source_sha256"]
+    assert _read(first_output)[0]["source_group"] != _read(second_output)[0]["source_group"]
+
+
 def test_sampler_is_reproducible_with_same_seed(tmp_path):
     source = tmp_path / "source.xlsx"
     first = tmp_path / "first.csv"
