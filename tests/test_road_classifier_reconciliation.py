@@ -509,6 +509,38 @@ def test_reconciled_csv_is_accepted_by_existing_evaluator(tmp_path):
 
 
 
+def test_reconciler_hashes_each_input_csv_from_one_byte_read(tmp_path, monkeypatch):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    _write_csv(first, [_row("a1", "Road maintenance", "group-a")])
+    _write_csv(second, [_row("b1", "Bridge construction", "group-b")])
+
+    original_read_bytes = Path.read_bytes
+    expected_hashes = {
+        first: hashlib.sha256(original_read_bytes(first)).hexdigest(),
+        second: hashlib.sha256(original_read_bytes(second)).hexdigest(),
+    }
+    calls = {first: 0, second: 0}
+
+    def counted_read_bytes(path):
+        if path in calls:
+            calls[path] += 1
+        return original_read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", counted_read_bytes)
+    output_dir = tmp_path / "reconciled"
+    summary = reconcile_review_csvs([first, second], output_dir)
+
+    actual_hashes = {
+        item["file"]: item["sha256"] for item in summary["input_files"]
+    }
+    assert calls == {first: 1, second: 1}
+    assert actual_hashes == {
+        first.name: expected_hashes[first],
+        second.name: expected_hashes[second],
+    }
+
+
 def test_punctuation_and_unicode_variants_link_splits_without_merging(tmp_path):
     _, rows, audit, _ = _run(
         tmp_path,

@@ -85,14 +85,14 @@ The evaluator excludes `PENDING` rows from metrics and reports how many were exc
 From the project root, after installing the project in editable mode:
 
 ~~~bash
-python evaluate_road_classifier.py --input data/road-classifier-reconciled.csv
+python evaluate_road_classifier.py --input data/road-classifier-reconciled-v3/reconciled.csv
 ~~~
 
 Save a machine-readable report without overwriting an existing report:
 
 ~~~bash
 python evaluate_road_classifier.py \
-  --input data/road-classifier-reconciled.csv \
+  --input data/road-classifier-reconciled-v3/reconciled.csv \
   --output reports/road-classifier-evaluation.json
 ~~~
 

@@ -1,79 +1,87 @@
-# Critic audit: Maziwa road-classifier dataset reconciliation v2
+# Critic audit: Maziwa road-classifier reconciliation v3
 
-Review branch `feature/road-classifier-reconciliation`. Do not modify the repository. Audit the implementation and report findings only.
+Review branch `feature/road-classifier-reconciliation`. Do not modify the repository. Audit implementation and report findings only.
 
 ## Files in scope
 
 - `src/maziwa/evaluation/reconciliation.py`
+- `src/maziwa/evaluation/title_normalization.py`
+- `src/maziwa/evaluation/road_classifier.py`
 - `src/maziwa/evaluation/sampling.py`
+- `src/maziwa/evaluation/entity_aliases.py`
 - `reconcile_road_classifier_reviews.py`
+- `review_road_classifier_entity_aliases.py`
 - `tests/test_road_classifier_reconciliation.py`
 - `tests/test_road_classifier_sampling.py`
-- `src/maziwa/evaluation/road_classifier.py`
-- `src/maziwa/reporting/csv_export.py`
+- `tests/test_road_classifier_entity_aliases.py`
 - `docs/road-classifier-evaluation.md`
 
 ## Problem context
 
-Two independently sampled pending CSVs previously contained 400 rows, 359 shared-universe source groups, 41 groups duplicated across files, and 17 group-level split conflicts. The same 41 groups also had identical normalized titles and the same procuring entity. Those historical files were generated with an older sampler and must not be used with the revised strict schema.
+Two local v2 review CSVs already exist and are intentionally frozen. Do not regenerate or request those files. Reconciliation now uses a broader title-link key because near-identical punctuation and Unicode variants can otherwise cross development and holdout. The broad key must never merge distinct observations.
 
-The new sampler includes procuring_entity and creates source_group from normalized procuring entity plus normalized tender reference. If either identity field is missing, it isolates the row using source workbook SHA-256, worksheet and row. The workbooks and sample CSVs are local; do not ask for or upload them.
+The two source workbooks and both v2 CSVs remain local to the operator. Do not ask for or upload them. Code-level review must distinguish what can be verified with synthetic data from alias coverage and split counts that require the local workbooks.
 
 ## Intended invariants
 
-1. Original input CSVs are never modified or overwritten.
-2. A tender family is identified by source_group generated from normalized procuring entity plus normalized tender reference.
-3. Missing procuring entity or tender reference produces a source-scoped isolated group; do not guess identity.
-4. All records sharing a source_group share one split.
-5. All records with an identical case/whitespace-normalized title share one split, even when their source_group, entity or cohort differs. This protects the title-only classifier from same-title development/holdout leakage.
-6. Same-title records from distinct source groups/entities remain distinct observations; same-title records in different cohorts stay in their original cohorts.
-7. Holdout wins across source-group and title-linked components.
-8. Any reviewed development record that would move into holdout causes reconciliation to fail closed.
-9. Deduplicate only the same source_group + normalized title observation.
-10. Duplicate observations merge only when review annotations agree. Timestamp offsets denoting the same instant compare equal. Different labels, bases, reviewers, statuses, or notes must not be silently merged.
-11. A source_group with multiple normalized procuring entities or multiple cohorts is rejected.
-12. Duplicate headers, unknown columns, malformed CSV quoting, embedded field newlines, extra cells and missing cells are rejected.
-13. Formula-like CSV text is neutralized for spreadsheet use, while the JSON audit retains the source values.
-14. All input record IDs, source references, entities, labels, review metadata and notes are preserved in the audit.
-15. Outputs do not overwrite pre-existing files; an exception or KeyboardInterrupt during writes removes outputs already created by that run.
-16. The reconciled CSV is accepted by the current evaluator without changing evaluator semantics.
-17. Pending rows remain pending; reconciliation never creates labels or accuracy metrics.
-18. Audit and canonical observation selection are independent of input argument order.
+1. Original input CSVs are never modified.
+2. Each input CSV is read once as bytes; SHA-256 is calculated from those exact bytes, and parsing uses that same byte snapshot.
+3. Each workbook used by the sampler or alias report is read once as bytes; hashing and parsing use the same byte snapshot.
+4. A tender family is identified by the sampler's normalized procuring-entity plus normalized tender-reference key. Missing identity fields isolate the row by workbook SHA-256, worksheet and row.
+5. Same tender reference under different procuring entities does not cause automatic entity merging.
+6. The shared title split key uses Unicode NFKC normalization, case-folding, Unicode punctuation-to-space conversion, and whitespace collapse.
+7. The split key is used only to link split assignments. It must not be used for observation deduplication.
+8. `Road A-B`, `Road A—B`, `Road A–B`, and `Road A.B` link to the same split component. `Road AB` remains distinct.
+9. Unicode canonically equivalent text (for example, composed and decomposed accented characters) links.
+10. Same split-linked title across different groups, entities or cohorts remains multiple distinct observations; only split assignment is linked.
+11. All records sharing a source_group share one split. Holdout wins across the source-group and transitive title-link components.
+12. A reviewed development record that would move to holdout causes reconciliation to fail closed.
+13. Duplicate observations merge only when review annotations agree; timezone-equivalent timestamps compare as the same instant.
+14. The evaluator independently checks every row, including PENDING rows, for source-group and normalized-title leakage before scoring.
+15. The evaluator gate is a data-quality check, not a security guarantee. Manual edits to both title and group identifiers can evade it.
+16. Entity-alias candidates are report-only. The report flags same tender reference + same NFKC/casefold/alphanumeric entity key + different current normalized spellings. It never merges or rewrites entities.
+17. The alias report does not promise to detect semantic expansions such as "County X" versus "County Government X". Those need manual research.
+18. Reconciliation writes reconciled.csv, audit.json and summary.json into a temporary directory beside the final destination, validates all three, then publishes the folder with one same-filesystem rename.
+19. An existing output directory is rejected. A failed staging run is removed. Do not claim forced-process-kill protection.
+20. Strict CSV validation, formula neutralization, provenance auditing, deterministic ordering, and pending-label preservation remain intact.
 
-## Attack scenarios to reproduce with synthetic CSVs
+## Synthetic attack and regression scenarios
 
-- Same normalized title under two references, one development and one holdout.
-- Same title across representative and challenge cohorts.
-- Same tender reference under two procuring entities.
-- Blank tender references in two different workbooks with the same worksheet and row numbers.
-- Missing entity but populated tender reference.
-- Reviewed development row forced into holdout by a same-group or same-title link.
-- Quoted and unquoted malformed quote sequences; quoted multiline field.
-- Duplicate split header, unknown extra county column, extra row cell and missing row cell.
-- Duplicate observation with conflicting label, reviewer, timestamp or notes.
-- Equivalent timestamps written as Z and +00:00.
-- Formula-like title, entity and notes fields.
-- KeyboardInterrupt during second output and disk failure during third output.
-- Same title across cohorts; verify records remain separate but share the split.
-- Run the reconciled CSV through the existing evaluator.
-- Reverse input argument order and compare canonical rows, audit components and source provenance.
+- Hyphen, em dash, en dash, full stop and Unicode-equivalent title spellings across different groups and opposite splits.
+- Verify those rows are linked but remain separate observations.
+- Verify `Road A-B` does not link to `Road AB`.
+- Same source_group with punctuation variants must retain separate observations.
+- Evaluator rejects title-linked records in opposite splits, including when the rows are both reviewed.
+- Evaluator checks pending rows too.
+- Source group split or cohort conflict remains rejected.
+- Same tender reference under distinct procuring entities remains distinct.
+- Alias report flags `KeRRA` versus `KeRRA.` for the same normalized tender reference.
+- Alias report does not flag unrelated names such as County Alpha and County Beta just because they share a reference.
+- Alias report does not infer semantic name expansions.
+- Hash and parse each input CSV from one read; compare the reported hash with the exact bytes read.
+- Hash and parse each workbook from one read in both sampler and alias report.
+- Existing output directory is not overwritten.
+- Inject an exception during staged output writing and confirm no final directory is published and the staging folder is removed.
+- Validate the staged CSV hash, row count, audit JSON and summary JSON before rename.
+- Reviewed development rows cannot be remapped to holdout.
+- Reconciliation output is accepted by the evaluator.
+- Audit and canonical output remain independent of input argument order.
+- Malformed CSV headers, quoting, line breaks and cell counts are rejected.
+- Formula-like input is safe in CSV while audit retains the original value.
 
-## Questions for the review
+## Questions
 
-- Is source_group derivation safe and reproducible for all identity-field combinations?
-- Does exact-title linking close all direct title leakage paths, including transitive links across several tender groups?
-- Can normalization create false title matches or miss obvious same-title variants?
-- Is the holdout-wins policy applied consistently through all connected title components?
-- Does reviewed-row protection detect every reassignment, including transitive title links?
-- Is the observation identity key sound when same tender families have multiple title variants?
-- Does entity-aware grouping avoid merging separate procuring entities while still linking their identical titles for split purposes?
-- Is the CSV parser genuinely fail-closed for the malformed examples?
-- Is spreadsheet formula neutralization effective without materially altering classifier behavior?
-- Are all source record IDs, original assignments, source references and annotations recoverable from audit JSON?
-- Can partial writes survive any ordinary exception, disk error or interruption?
-- Do summary counts distinguish group-level conflicts from title-linked split conflicts correctly?
-- Does the evaluator accept reviewed and pending reconciled rows with the extra procuring_entity column?
-- Are the tests asserting important behavior rather than only implementation details?
+- Does the title normalization exactly implement the stated NFKC/casefold/punctuation-to-space rule?
+- Is the shared normalization used by both reconciliation and evaluator, avoiding drift?
+- Is the split key isolated from observation identity everywhere, including counts and audit semantics?
+- Could Unicode or punctuation normalization produce an unacceptable false match? Are those links split-only as required?
+- Does the evaluator gate all rows before excluding pending rows from metrics?
+- Does the gate correctly distinguish split leakage from allowed same-title observations in one split?
+- Is the alias report sufficiently conservative, transparent and reproducible? Does it avoid claiming semantic alias detection?
+- Are workbook and CSV hashes tied to the exact byte snapshots parsed?
+- Is the temporary output directory on the same filesystem as the destination, and is publication one directory rename after validation?
+- Are there any remaining paths where an old three-output-path CLI or old exact-title policy is documented?
+- Are local-data-dependent conclusions clearly separated from synthetic-test results?
 
 ## Output format
 
@@ -87,6 +95,6 @@ Order findings by severity:
 
 For every finding, provide file/function/line, reproducible scenario, impact, minimal remediation and a regression test.
 
-Do not report stylistic preferences as correctness defects. Distinguish code defects from limitations that can only be checked against the private local workbooks. Do not claim market accuracy.
+Do not report style preferences as correctness defects. Do not claim local workbook alias coverage or market accuracy without those local results.
 
-Finish with the three highest-priority remaining changes and whether the revised sampler plus reconciliation tool are safe to use on newly regenerated pending samples.
+Finish with the three highest-priority remaining changes and whether the code is ready for the operator to run the alias report and v3 reconciliation on the frozen v2 CSVs.
