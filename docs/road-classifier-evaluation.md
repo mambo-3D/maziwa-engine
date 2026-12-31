@@ -38,6 +38,7 @@ Every reviewed row belongs to `development` or `holdout`.
 - Freeze holdout records before tuning. Do not tune against the holdout report.
 - The sampler's `source_group` is based on normalized procuring entity plus normalized tender reference.
 - If either procuring entity or tender reference is missing, the sampler isolates that row using the workbook SHA-256, worksheet and row number. It does not guess a family link.
+- Entity normalization is limited to case-folding and whitespace normalization. Names such as "County X" and "County Government X" are not automatically treated as aliases; they remain separate groups unless an explicit alias map is added. Exact matching titles still share a split.
 - Reconciliation also links groups that share an exact case/whitespace-normalized title. All such groups receive one common split to prevent the title itself appearing in both development and holdout.
 - Same-title records with different procuring entities or different cohorts remain separate observations; only their split is linked.
 - If holdout results are used to change rules, retire that holdout and collect a new untouched holdout for the next measurement.
