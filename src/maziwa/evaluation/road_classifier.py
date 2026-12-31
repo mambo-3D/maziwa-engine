@@ -182,7 +182,7 @@ def evaluate_road_classifier_csv(input_path: Path) -> dict[str, Any]:
 
     records: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
-    group_splits: dict[str, str] = {}
+    group_partitions: dict[str, tuple[str, str]] = {}
     pending_count = 0
 
     with input_path.open("r", newline="", encoding="utf-8-sig") as source:
@@ -249,10 +249,11 @@ def evaluate_road_classifier_csv(input_path: Path) -> dict[str, Any]:
                 raise ValueError(f"Record {record_id!r} requires a reviewer.")
             _parse_review_timestamp(reviewed_at, record_id)
 
-            prior_split = group_splits.setdefault(source_group, split)
-            if prior_split != split:
+            partition = (split, cohort)
+            prior_partition = group_partitions.setdefault(source_group, partition)
+            if prior_partition != partition:
                 raise ValueError(
-                    f"Source group {source_group!r} crosses development/holdout splits."
+                    f"Source group {source_group!r} crosses split/cohort partitions."
                 )
 
             assessment = classify_road_work(title)
@@ -348,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.output is None:
         print(rendered, end="")
     else:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8") as destination:
             destination.write(rendered)
         print(f"Evaluation report written to {args.output}")

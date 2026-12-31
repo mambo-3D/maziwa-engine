@@ -37,7 +37,7 @@ Every reviewed row belongs to either `development` or `holdout`.
 - Use development records to inspect errors and adjust the rules.
 - Freeze holdout records before tuning. Do not tune against the holdout report.
 - Keep a tender and all its addenda, repeated observations or near-duplicate source records in one split by assigning the same `source_group`.
-- The evaluator rejects source groups that cross the development/holdout boundary.
+- The evaluator rejects source groups that cross split or cohort boundaries.
 - If holdout results are used to change rules, retire that holdout and collect a new untouched holdout for the next measurement.
 
 ## CSV format

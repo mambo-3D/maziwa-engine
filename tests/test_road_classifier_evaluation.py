@@ -110,7 +110,20 @@ def test_same_source_group_cannot_cross_development_and_holdout(tmp_path):
              group="same-tender-family", split="holdout"),
     ])
 
-    with pytest.raises(ValueError, match="crosses development/holdout"):
+    with pytest.raises(ValueError, match="crosses split/cohort"):
+        evaluate_road_classifier_csv(path)
+
+
+def test_same_source_group_cannot_cross_representative_and_challenge(tmp_path):
+    path = tmp_path / "cohort-leakage.csv"
+    _write_csv(path, [
+        _row("1", "Repair of rural access road", "DIRECT_ROAD_WORK",
+             group="same-family", cohort="REPRESENTATIVE"),
+        _row("2", "Repair of rural access road", "DIRECT_ROAD_WORK",
+             group="same-family", cohort="CHALLENGE"),
+    ])
+
+    with pytest.raises(ValueError, match="crosses split/cohort"):
         evaluate_road_classifier_csv(path)
 
 
