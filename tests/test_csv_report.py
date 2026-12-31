@@ -122,7 +122,8 @@ def test_report_cli_exports_csv_without_modifying_database(tmp_path):
     assert result == 0
     assert len(rows) == 1
     assert rows[0]["tender_ref"] == "TEST/ROAD/CSV-001"
-    assert rows[0]["human_review_required"] == "no"
+    assert rows[0]["road_work_review_required"] == "yes"
+    assert rows[0]["human_review_required"] == "yes"
     assert rows[0]["evidence_integrity_status"] == "VERIFIED"
     assert database.read_bytes() == database_before
 
