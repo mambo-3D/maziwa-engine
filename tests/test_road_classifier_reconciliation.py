@@ -137,6 +137,30 @@ def test_identical_title_across_different_groups_cannot_cross_splits(tmp_path):
     assert len(audit["title_components"]) == 1
 
 
+def test_title_linking_is_transitive_across_tender_families(tmp_path):
+    _, rows, audit, result = _run(
+        tmp_path,
+        [
+            _row("a1", "Title A", "family-A", "development"),
+            _row("a2", "Title B", "family-A", "development"),
+        ],
+        [
+            _row("b1", "Title B", "family-B", "development"),
+            _row("b2", "Title C", "family-B", "development"),
+            _row("c1", "Title C", "family-C", "holdout"),
+        ],
+    )
+
+    assert len(rows) == 5
+    assert {row["split"] for row in rows} == {"holdout"}
+    assert result["unique_source_groups"] == 3
+    assert result["title_linked_split_conflicts"] == 1
+    assert len(audit["title_components"]) == 1
+    assert audit["title_components"][next(iter(audit["title_components"]))]["source_groups"] == [
+        "family-A", "family-B", "family-C"
+    ]
+
+
 def test_same_title_in_different_cohorts_shares_split_but_is_not_merged(tmp_path):
     _, rows, audit, _ = _run(
         tmp_path,
@@ -232,6 +256,27 @@ def test_duplicate_observation_with_conflicting_gold_labels_is_rejected(tmp_path
         reconcile_review_csvs([first, second], *_paths(tmp_path))
 
 
+def test_duplicate_observation_with_conflicting_notes_is_rejected(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    reviewed = {
+        "gold_label": "DIRECT_ROAD_WORK",
+        "label_basis": "TITLE_ONLY",
+        "reviewer": "reviewer-01",
+        "reviewed_at_utc": "2026-12-31T05:00:00Z",
+        "review_status": "REVIEWED",
+    }
+    _write_csv(first, [
+        _row("a1", "Repair of rural access road", "group-1", notes="verified", **reviewed)
+    ])
+    _write_csv(second, [
+        _row("b1", "Repair of rural access road", "group-1", notes="needs checking", **reviewed)
+    ])
+
+    with pytest.raises(ValueError, match="conflicting review annotations"):
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
+
+
 def test_equivalent_timestamp_offsets_allow_duplicate_merge_and_audit_keeps_both(tmp_path):
     first = tmp_path / "first.csv"
     second = tmp_path / "second.csv"
@@ -265,6 +310,13 @@ def test_equivalent_timestamp_offsets_allow_duplicate_merge_and_audit_keeps_both
     assert {item["review_annotations"]["reviewed_at_utc"] for item in annotations} == {
         "2026-12-31T05:00:00Z", "2026-12-31T08:00:00+03:00"
     }
+    assert {item["review_annotations"]["gold_label"] for item in annotations} == {
+        "DIRECT_ROAD_WORK"
+    }
+    assert {item["source_title"] for item in annotations} == {
+        "Repair of rural access road"
+    }
+    assert {item["source_procuring_entity"] for item in annotations} == {"County A"}
 
 
 def test_reviewed_development_row_cannot_be_moved_to_holdout(tmp_path):
@@ -383,6 +435,20 @@ def test_malformed_quote_and_embedded_line_break_are_rejected(tmp_path):
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="unclosed quoted field"):
+        reconcile_review_csvs([first, second], *_paths(tmp_path))
+
+
+def test_missing_csv_cells_are_rejected(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    _write_csv(first, [_row("a1", "Title A", "group-1")])
+    first.write_text(
+        first.read_text(encoding="utf-8").rstrip("\n").rsplit(",", 1)[0] + "\n",
+        encoding="utf-8",
+    )
+    _write_csv(second, [_row("b1", "Title B", "group-2")])
+
+    with pytest.raises(ValueError, match="cells; expected"):
         reconcile_review_csvs([first, second], *_paths(tmp_path))
 
 
