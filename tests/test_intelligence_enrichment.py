@@ -169,6 +169,7 @@ def test_pipeline_and_csv_report_expose_enrichment_and_addendum_flag(tmp_path):
     assert operations["geographic_region"] == "COAST"
     assert operations["geographic_region_status"] == "RESOLVED"
     assert operations["geographic_region_review_required"] is False
+    assert operations["human_review_required"] is True
     assert str(operations["addendum_added"]) == "1"
 
     old_mombasa_road = by_reference["KURA/RMLF/NRB/021/2026-2027"]
@@ -192,3 +193,4 @@ def test_pipeline_and_csv_report_expose_enrichment_and_addendum_flag(tmp_path):
     assert exported["opportunity_type_review_required"] == "yes"
     assert exported["geographic_region"] == "COAST"
     assert exported["geographic_region_basis"] == "KURA_RMLF_REFERENCE_CODE"
+    assert exported["human_review_required"] == "yes"
