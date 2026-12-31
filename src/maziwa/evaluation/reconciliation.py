@@ -17,6 +17,8 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from maziwa.evaluation.road_classifier import LABELS, VALID_LABEL_BASES
+
 
 REVIEW_COLUMNS = (
     "record_id",
@@ -125,6 +127,50 @@ def _read_input(path: Path) -> tuple[list[dict[str, str]], dict[str, Any]]:
                     f"{status!r}."
                 )
 
+            gold_label = row["gold_label"].strip().upper()
+            label_basis = row["label_basis"].strip().upper()
+            reviewer = row["reviewer"].strip()
+            reviewed_at = row["reviewed_at_utc"].strip()
+
+            if status == "PENDING":
+                if gold_label or label_basis or reviewer or reviewed_at:
+                    raise ValueError(
+                        f"{path}: line {line_number} is PENDING but contains "
+                        "review metadata. Complete the review or clear those fields."
+                    )
+            else:
+                if gold_label not in LABELS:
+                    raise ValueError(
+                        f"{path}: line {line_number} has invalid gold_label "
+                        f"{gold_label!r}."
+                    )
+                if label_basis not in VALID_LABEL_BASES:
+                    raise ValueError(
+                        f"{path}: line {line_number} has invalid label_basis "
+                        f"{label_basis!r}."
+                    )
+                if not reviewer:
+                    raise ValueError(
+                        f"{path}: line {line_number} has no reviewer."
+                    )
+                try:
+                    parsed_timestamp = datetime.fromisoformat(
+                        reviewed_at.replace("Z", "+00:00")
+                    )
+                except ValueError as error:
+                    raise ValueError(
+                        f"{path}: line {line_number} has an invalid "
+                        "reviewed_at_utc timestamp."
+                    ) from error
+                if (
+                    parsed_timestamp.tzinfo is None
+                    or parsed_timestamp.utcoffset() is None
+                ):
+                    raise ValueError(
+                        f"{path}: line {line_number} reviewed_at_utc "
+                        "must include a timezone."
+                    )
+
             row["record_id"] = record_id
             row["title"] = title
             row["split"] = split
@@ -132,8 +178,10 @@ def _read_input(path: Path) -> tuple[list[dict[str, str]], dict[str, Any]]:
             row["source_group"] = source_group
             row["source_reference"] = source_reference
             row["review_status"] = status
-            row["gold_label"] = row["gold_label"].strip().upper()
-            row["label_basis"] = row["label_basis"].strip().upper()
+            row["gold_label"] = gold_label
+            row["label_basis"] = label_basis
+            row["reviewer"] = reviewer
+            row["reviewed_at_utc"] = reviewed_at
             rows.append(row)
 
     return rows, {
