@@ -1,6 +1,7 @@
 """Tests for leakage-safe reconciliation of road-classifier review CSVs."""
 
 import csv
+import hashlib
 import json
 from pathlib import Path
 
@@ -83,7 +84,7 @@ def test_holdout_wins_and_identical_observations_are_collapsed(tmp_path):
     ]
     assert len(audit["observations"][1]["source_records"]) == 2
     assert summary["status"] == "RECONCILED"
-    assert summary["reconciled_csv_sha256"] == __import__("hashlib").sha256(
+    assert summary["reconciled_csv_sha256"] == hashlib.sha256(
         (tmp_path / "reconciled.csv").read_bytes()
     ).hexdigest()
     assert audit["summary"]["reconciled_csv_sha256"] == summary[
