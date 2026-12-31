@@ -299,11 +299,9 @@ def test_equivalent_timestamp_offsets_allow_duplicate_merge_and_audit_keeps_both
         )
     ])
 
-    result = reconcile_review_csvs(
-        [first, second], tmp_path / "out.csv",
-        tmp_path / "audit.json", tmp_path / "summary.json"
-    )
-    audit = json.loads((tmp_path / "audit.json").read_text())
+    output_dir = tmp_path / "timestamp-reconciled"
+    result = reconcile_review_csvs([first, second], output_dir)
+    audit = json.loads((output_dir / "audit.json").read_text())
 
     assert result["unique_observations"] == 1
     annotations = audit["observations"][0]["source_records"]
@@ -519,7 +517,7 @@ def test_punctuation_and_unicode_variants_link_splits_without_merging(tmp_path):
             _row("a2", "Road A.B café", "group-dot", "development"),
         ],
         [
-            _row("b1", "ROAD A—B cafe\\u0301", "group-em-dash", "holdout"),
+            _row("b1", "ROAD A—B cafe\u0301", "group-em-dash", "holdout"),
             _row("b2", "Road AB café", "group-no-space", "development"),
             _row("b3", "Road A–B café", "group-en-dash", "development"),
         ],
