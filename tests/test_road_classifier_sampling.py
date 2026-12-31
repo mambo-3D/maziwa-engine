@@ -31,7 +31,7 @@ def test_sampler_selects_only_works_and_keeps_reference_groups_together(tmp_path
         source,
         output,
         sample_groups=10,
-        holdout_fraction=0.5,
+        holdout_fraction=0.34,
         seed=7,
     )
 
