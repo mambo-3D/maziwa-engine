@@ -298,9 +298,9 @@ def reconcile_review_csvs(
         ordered = sorted(
             entries,
             key=lambda entry: (
+                entry["row"]["source_reference"].casefold(),
                 entry["input_file"].casefold(),
                 entry["input_sha256"],
-                entry["row"]["source_reference"].casefold(),
                 entry["row"]["record_id"],
             ),
         )
