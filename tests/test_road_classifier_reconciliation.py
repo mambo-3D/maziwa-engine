@@ -83,6 +83,12 @@ def test_holdout_wins_and_identical_observations_are_collapsed(tmp_path):
     ]
     assert len(audit["observations"][1]["source_records"]) == 2
     assert summary["status"] == "RECONCILED"
+    assert summary["reconciled_csv_sha256"] == __import__("hashlib").sha256(
+        (tmp_path / "reconciled.csv").read_bytes()
+    ).hexdigest()
+    assert audit["summary"]["reconciled_csv_sha256"] == summary[
+        "reconciled_csv_sha256"
+    ]
 
 
 def test_different_titles_in_one_group_are_retained_and_share_split(tmp_path):
@@ -169,6 +175,54 @@ def test_invalid_split_and_empty_source_group_are_rejected(tmp_path):
     _write_csv(second, [_row("b1", "Title B", "group-2")])
 
     with pytest.raises(ValueError, match="invalid split"):
+        reconcile_review_csvs(
+            [first, second],
+            tmp_path / "out.csv",
+            tmp_path / "audit.json",
+            tmp_path / "summary.json",
+        )
+
+
+def test_pending_row_with_review_metadata_is_rejected(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    _write_csv(first, [
+        _row(
+            "a1",
+            "Title A",
+            "group-1",
+            reviewer="reviewer-01",
+        )
+    ])
+    _write_csv(second, [_row("b1", "Title B", "group-2")])
+
+    with pytest.raises(ValueError, match="PENDING but contains review metadata"):
+        reconcile_review_csvs(
+            [first, second],
+            tmp_path / "out.csv",
+            tmp_path / "audit.json",
+            tmp_path / "summary.json",
+        )
+
+
+def test_reviewed_row_requires_timezone_aware_timestamp(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    _write_csv(first, [
+        _row(
+            "a1",
+            "Title A",
+            "group-1",
+            gold_label="DIRECT_ROAD_WORK",
+            label_basis="TITLE_ONLY",
+            reviewer="reviewer-01",
+            reviewed_at_utc="2026-12-31T08:00:00",
+            review_status="REVIEWED",
+        )
+    ])
+    _write_csv(second, [_row("b1", "Title B", "group-2")])
+
+    with pytest.raises(ValueError, match="must include a timezone"):
         reconcile_review_csvs(
             [first, second],
             tmp_path / "out.csv",
