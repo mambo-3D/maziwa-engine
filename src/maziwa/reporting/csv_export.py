@@ -121,6 +121,9 @@ def write_tender_report(results: list[dict], output: TextIO) -> int:
                 alert_pending
                 or result.get("deadline_changed")
                 or unresolved_conflict
+                or result.get("road_work_review_required")
+                or result.get("opportunity_type_review_required")
+                or result.get("geographic_region_review_required")
                 or integrity_status != "VERIFIED"
             )
             else "no"
