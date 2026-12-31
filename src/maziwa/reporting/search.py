@@ -572,6 +572,9 @@ def _search(
                 result["deadline_alert_pending"]
                 or result.get("deadline_changed")
                 or result["unresolved_deadline_conflict"]
+                or result["road_work_review_required"]
+                or result["opportunity_type_review_required"]
+                or result["geographic_region_review_required"]
             )
 
             # Verify each distinct source object once for this result page.
