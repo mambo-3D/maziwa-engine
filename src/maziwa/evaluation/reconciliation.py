@@ -546,6 +546,8 @@ def reconcile_review_csvs(
                     "original_split": entry["row"]["split"],
                     "final_split": final_split,
                     "canonical": entry is canonical,
+                    "source_title": entry["row"]["title"],
+                    "source_procuring_entity": entry["row"]["procuring_entity"],
                     "review_annotations": {
                         field: entry["row"][field]
                         for field in ANNOTATION_FIELDS
