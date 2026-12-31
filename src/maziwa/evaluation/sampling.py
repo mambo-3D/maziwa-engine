@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 import random
 import re
@@ -41,14 +42,6 @@ REQUIRED_WORKBOOK_COLUMNS = (
     "Pe",
     "Procurement Category",
 )
-
-
-def _file_sha256(path: Path) -> str:
-    digest = sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _normalise_reference(value: Any) -> str:
@@ -95,9 +88,10 @@ def prepare_review_sample(
     if output_path.exists():
         raise FileExistsError(output_path)
 
-    source_hash = _file_sha256(workbook_path)
+    source_bytes = workbook_path.read_bytes()
+    source_hash = sha256(source_bytes).hexdigest()
     workbook = load_workbook(
-        filename=workbook_path,
+        filename=BytesIO(source_bytes),
         read_only=True,
         data_only=True,
     )

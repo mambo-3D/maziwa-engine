@@ -1,6 +1,8 @@
 """Tests for sampling a review set before title classification."""
 
 import csv
+import hashlib
+from pathlib import Path
 
 import pytest
 from openpyxl import Workbook
@@ -128,6 +130,27 @@ def test_sampler_is_reproducible_with_same_seed(tmp_path):
     prepare_review_sample(source, second, sample_groups=2, seed=17)
 
     assert first.read_text(encoding="utf-8") == second.read_text(encoding="utf-8")
+
+
+
+def test_sampler_hashes_and_parses_one_workbook_byte_snapshot(tmp_path, monkeypatch):
+    source = tmp_path / "source.xlsx"
+    output = tmp_path / "review.csv"
+    _make_workbook(source)
+    original_read_bytes = Path.read_bytes
+    expected_hash = hashlib.sha256(original_read_bytes(source)).hexdigest()
+    calls = {"count": 0}
+
+    def counted_read_bytes(path):
+        if path == source:
+            calls["count"] += 1
+        return original_read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", counted_read_bytes)
+    result = prepare_review_sample(source, output, sample_groups=10, seed=9)
+
+    assert calls["count"] == 1
+    assert result["source_sha256"] == expected_hash
 
 
 def test_sampler_refuses_to_overwrite_output(tmp_path):

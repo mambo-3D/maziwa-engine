@@ -1,4 +1,4 @@
-"""Reconcile multiple Maziwa road-classifier review CSVs."""
+"""Reconcile multiple Maziwa road-classifier review CSVs into one output directory."""
 
 from maziwa.evaluation.reconciliation import main
 

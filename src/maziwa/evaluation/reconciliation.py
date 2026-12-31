@@ -13,11 +13,15 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 from typing import Any
 
 from maziwa.evaluation.road_classifier import LABELS, VALID_LABEL_BASES
+from maziwa.evaluation.title_normalization import normalize_title_for_split_link
 from maziwa.reporting.csv_export import _spreadsheet_safe
 
 
@@ -53,14 +57,6 @@ SPREADSHEET_TEXT_FIELDS = tuple(
     column for column in REVIEW_COLUMNS
     if column not in {"record_id", "split", "cohort", "review_status"}
 )
-
-
-def _sha256_file(path: Path) -> str:
-    digest = sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _normalise_title(value: str) -> str:
@@ -155,11 +151,15 @@ def _read_input(path: Path) -> tuple[list[dict[str, str]], dict[str, Any]]:
     if not path.is_file():
         raise FileNotFoundError(path)
 
-    source_hash = _sha256_file(path)
+    source_bytes = path.read_bytes()
+    source_hash = sha256(source_bytes).hexdigest()
     rows: list[dict[str, str]] = []
 
-    with path.open("r", newline="", encoding="utf-8-sig") as stream:
-        physical_lines = stream.readlines()
+    try:
+        decoded = source_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path}: input CSV is not valid UTF-8.") from error
+    physical_lines = io.StringIO(decoded, newline="").readlines()
 
     if not physical_lines:
         raise ValueError(f"Input CSV is empty or has no header: {path}")
@@ -337,36 +337,29 @@ def _title_components(
 
 def reconcile_review_csvs(
     input_paths: list[Path],
-    output_path: Path,
-    audit_path: Path,
-    summary_path: Path,
+    output_dir: Path,
 ) -> dict[str, Any]:
     """
-    Reconcile review CSVs at both tender-family and title levels.
+    Reconcile review CSVs and publish all artifacts through one directory rename.
 
-    A tender group inherits holdout if any source assigns it to holdout. Groups
-    sharing an exact normalized title also inherit one common split, without
-    merging their distinct procurement observations or cohorts.
+    The staging directory is created beside the destination so the rename uses
+    the same filesystem. The destination directory must not already exist.
     """
     paths = [Path(path) for path in input_paths]
+    output_dir = Path(output_dir)
     if len(paths) < 2:
         raise ValueError("At least two input CSV files are required.")
 
     resolved_inputs = [path.resolve() for path in paths]
     if len(set(resolved_inputs)) != len(resolved_inputs):
         raise ValueError("The same input file was supplied more than once.")
+    if any(not path.is_file() for path in paths):
+        missing = [str(path) for path in paths if not path.is_file()]
+        raise FileNotFoundError(", ".join(missing))
+    if output_dir.exists():
+        raise FileExistsError(output_dir)
 
-    outputs = [Path(output_path), Path(audit_path), Path(summary_path)]
-    resolved_outputs = [path.resolve() for path in outputs]
-    if len(set(resolved_outputs)) != len(resolved_outputs):
-        raise ValueError("Output, audit and summary paths must be different.")
-    if set(resolved_inputs) & set(resolved_outputs):
-        raise ValueError("Output paths must not overwrite any input CSV.")
-
-    for path in outputs:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists():
-            raise FileExistsError(path)
+    output_dir.parent.mkdir(parents=True, exist_ok=True)
 
     all_entries: list[dict[str, Any]] = []
     input_summaries: list[dict[str, Any]] = []
@@ -396,9 +389,15 @@ def reconcile_review_csvs(
         row = entry["row"]
         group = row["source_group"]
         normalized_title = _normalise_title(row["title"])
+        split_title_key = normalize_title_for_split_link(row["title"])
+        if not split_title_key:
+            raise ValueError(
+                f"Record {row['record_id']!r} has no searchable title characters."
+            )
         groups.setdefault(group, []).append(entry)
+        # Observation identity retains punctuation; this key only links splits.
         observations.setdefault((group, normalized_title), []).append(entry)
-        group_titles.setdefault(group, set()).add(normalized_title)
+        group_titles.setdefault(group, set()).add(split_title_key)
         group_entities.setdefault(group, set()).add(
             _normalise_entity(row["procuring_entity"])
         )
@@ -489,7 +488,10 @@ def reconcile_review_csvs(
             "title_component_id": component_id,
             "title_linked_groups": component_audit[component_id]["source_groups"],
             "source_rows": len(groups[group]),
-            "observation_count": len(group_titles[group]),
+            "observation_count": sum(
+                observation_group == group
+                for observation_group, _ in observations
+            ),
         }
 
     reconciled_rows: list[dict[str, str]] = []
@@ -621,8 +623,8 @@ def reconcile_review_csvs(
     created_at = datetime.now(timezone.utc).isoformat()
     policy = {
         "grouping_key": "source_group generated from normalized procuring_entity + tender_ref",
-        "observation_identity": "source_group + case/whitespace-normalized title",
-        "title_leakage_boundary": "all groups sharing a normalized title share one split",
+        "observation_identity": "source_group + case/whitespace-normalized title with punctuation preserved",
+        "title_leakage_boundary": "NFKC/casefold titles with Unicode punctuation converted to spaces share a split; this key never deduplicates observations",
         "split_resolution": "holdout wins across source-group and title-linked components",
         "cohort_resolution": "reject conflicting cohorts within a source_group; title-linked cohorts remain distinct",
         "reviewed_record_protection": "reject any reviewed development row that would move to holdout",
@@ -651,10 +653,11 @@ def reconcile_review_csvs(
         "source_groups_by_final_split": group_counts,
         "observations_by_final_split": observation_counts,
         "pending_observations": pending_observations,
+        "output_directory": output_dir.name,
         "output_files": {
-            "reconciled_csv": Path(output_path).name,
-            "audit_json": Path(audit_path).name,
-            "summary_json": Path(summary_path).name,
+            "reconciled_csv": "reconciled.csv",
+            "audit_json": "audit.json",
+            "summary_json": "summary.json",
         },
         "reconciled_csv_sha256": csv_hash,
         "policy": policy,
@@ -674,21 +677,38 @@ def reconcile_review_csvs(
         "observations": observation_audit,
     }
 
-    payloads = [
-        (Path(output_path), csv_content),
-        (Path(audit_path), json.dumps(audit, indent=2, sort_keys=True) + "\n"),
-        (Path(summary_path), json.dumps(summary, indent=2, sort_keys=True) + "\n"),
-    ]
+    payloads = {
+        "reconciled.csv": csv_content,
+        "audit.json": json.dumps(audit, indent=2, sort_keys=True) + "\n",
+        "summary.json": json.dumps(summary, indent=2, sort_keys=True) + "\n",
+    }
 
-    created_paths: list[Path] = []
+    staging_dir = Path(tempfile.mkdtemp(
+        prefix=f".{output_dir.name}.tmp-",
+        dir=output_dir.parent,
+    ))
     try:
-        for path, content in payloads:
-            with path.open("x", encoding="utf-8", newline="") as stream:
-                created_paths.append(path)
-                stream.write(content)
+        for filename, content in payloads.items():
+            (staging_dir / filename).write_text(content, encoding="utf-8", newline="")
+
+        staged_csv = staging_dir / "reconciled.csv"
+        if sha256(staged_csv.read_bytes()).hexdigest() != csv_hash:
+            raise ValueError("Staged reconciled CSV fingerprint does not match.")
+        staged_rows, _ = _read_input(staged_csv)
+        if len(staged_rows) != len(reconciled_rows):
+            raise ValueError("Staged reconciled CSV row count does not match.")
+        staged_audit = json.loads((staging_dir / "audit.json").read_text(encoding="utf-8"))
+        staged_summary = json.loads((staging_dir / "summary.json").read_text(encoding="utf-8"))
+        if staged_summary.get("reconciled_csv_sha256") != csv_hash:
+            raise ValueError("Staged summary does not match the reconciled CSV.")
+        if staged_audit.get("summary", {}).get("reconciled_csv_sha256") != csv_hash:
+            raise ValueError("Staged audit does not match the reconciled CSV.")
+
+        if output_dir.exists():
+            raise FileExistsError(output_dir)
+        os.rename(staging_dir, output_dir)
     except BaseException:
-        for path in created_paths:
-            path.unlink(missing_ok=True)
+        shutil.rmtree(staging_dir, ignore_errors=True)
         raise
 
     return summary
@@ -698,7 +718,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Reconcile road-classifier review CSVs while preventing "
-            "source-group and exact-title split leakage."
+            "source-group and normalized-title split leakage."
         )
     )
     parser.add_argument(
@@ -708,21 +728,17 @@ def main(argv: list[str] | None = None) -> int:
         dest="inputs",
         help="Input review CSV. Repeat this option for each dataset.",
     )
-    parser.add_argument("--output", required=True, help="Reconciled review CSV.")
-    parser.add_argument("--audit-output", required=True, help="Detailed audit JSON.")
     parser.add_argument(
-        "--summary-output",
+        "--output-dir",
         required=True,
-        help="Reconciliation summary JSON.",
+        help="New destination directory for reconciled.csv, audit.json and summary.json.",
     )
     args = parser.parse_args(argv)
 
     try:
         summary = reconcile_review_csvs(
             [Path(value) for value in args.inputs],
-            Path(args.output),
-            Path(args.audit_output),
-            Path(args.summary_output),
+            Path(args.output_dir),
         )
     except (FileNotFoundError, FileExistsError, ValueError, OSError, csv.Error, UnicodeError) as error:
         print(f"RECONCILIATION FAILED: {error}", file=sys.stderr)

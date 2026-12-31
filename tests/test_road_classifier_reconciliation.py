@@ -45,23 +45,23 @@ def _write_csv(path: Path, rows):
 def _run(tmp_path, first_rows, second_rows):
     first = tmp_path / "first.csv"
     second = tmp_path / "second.csv"
-    output = tmp_path / "reconciled.csv"
-    audit = tmp_path / "audit.json"
-    summary = tmp_path / "summary.json"
+    output_dir = tmp_path / "reconciled"
     _write_csv(first, first_rows)
     _write_csv(second, second_rows)
-    result = reconcile_review_csvs([first, second], output, audit, summary)
+    result = reconcile_review_csvs([first, second], output_dir)
+    output = output_dir / "reconciled.csv"
     with output.open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
-    return result, rows, json.loads(audit.read_text()), json.loads(summary.read_text())
+    return (
+        result,
+        rows,
+        json.loads((output_dir / "audit.json").read_text()),
+        json.loads((output_dir / "summary.json").read_text()),
+    )
 
 
 def _paths(tmp_path):
-    return (
-        tmp_path / "out.csv",
-        tmp_path / "audit.json",
-        tmp_path / "summary.json",
-    )
+    return (tmp_path / "artifacts",)
 
 
 def test_holdout_wins_and_identical_observations_are_collapsed(tmp_path):
@@ -94,7 +94,7 @@ def test_holdout_wins_and_identical_observations_are_collapsed(tmp_path):
     assert len(audit["observations"][1]["source_records"]) == 2
     assert summary["status"] == "RECONCILED"
     assert summary["reconciled_csv_sha256"] == hashlib.sha256(
-        (tmp_path / "reconciled.csv").read_bytes()
+        (tmp_path / "reconciled" / "reconciled.csv").read_bytes()
     ).hexdigest()
     assert audit["summary"]["reconciled_csv_sha256"] == summary[
         "reconciled_csv_sha256"
@@ -501,16 +501,82 @@ def test_reconciled_csv_is_accepted_by_existing_evaluator(tmp_path):
         _row("b1", "Construction of classroom", "group-2")
     ])
 
-    output = tmp_path / "reconciled.csv"
-    reconcile_review_csvs(
-        [first, second], output,
-        tmp_path / "audit.json", tmp_path / "summary.json"
-    )
-    report = evaluate_road_classifier_csv(output)
+    output_dir = tmp_path / "reconciled"
+    reconcile_review_csvs([first, second], output_dir)
+    report = evaluate_road_classifier_csv(output_dir / "reconciled.csv")
 
     assert report["status"] == "EVALUATED"
     assert report["reviewed_records"] == 1
     assert report["pending_records_excluded"] == 1
+
+
+
+def test_punctuation_and_unicode_variants_link_splits_without_merging(tmp_path):
+    _, rows, audit, _ = _run(
+        tmp_path,
+        [
+            _row("a1", "Road A-B café", "group-hyphen", "development"),
+            _row("a2", "Road A.B café", "group-dot", "development"),
+        ],
+        [
+            _row("b1", "ROAD A—B cafe\\u0301", "group-em-dash", "holdout"),
+            _row("b2", "Road AB café", "group-no-space", "development"),
+            _row("b3", "Road A–B café", "group-en-dash", "development"),
+        ],
+    )
+
+    assert len(rows) == 5
+    by_group = {row["source_group"]: row["split"] for row in rows}
+    assert by_group["group-hyphen"] == "holdout"
+    assert by_group["group-dot"] == "holdout"
+    assert by_group["group-em-dash"] == "holdout"
+    assert by_group["group-en-dash"] == "holdout"
+    assert by_group["group-no-space"] == "development"
+    assert len(audit["title_components"]) == 2
+
+
+def test_punctuation_variants_in_one_group_remain_distinct_observations(tmp_path):
+    _, rows, _, summary = _run(
+        tmp_path,
+        [_row("a1", "Road A-B", "same-group")],
+        [_row("b1", "Road A—B", "same-group")],
+    )
+
+    assert len(rows) == 2
+    assert summary["unique_observations"] == 2
+    assert {row["source_group"] for row in rows} == {"same-group"}
+
+
+def _combine_csvs_for_gate(tmp_path, first, second):
+    combined = tmp_path / "leaky.csv"
+    with combined.open("w", newline="", encoding="utf-8") as destination:
+        writer = csv.DictWriter(destination, fieldnames=REVIEW_COLUMNS)
+        writer.writeheader()
+        for source in (first, second):
+            with source.open(newline="", encoding="utf-8") as stream:
+                writer.writerows(csv.DictReader(stream))
+    return combined
+
+
+def test_evaluator_data_quality_gate_rejects_title_link_leakage(tmp_path):
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    reviewed = {
+        "gold_label": "DIRECT_ROAD_WORK",
+        "label_basis": "TITLE_ONLY",
+        "reviewer": "reviewer-01",
+        "reviewed_at_utc": "2026-12-31T08:00:00Z",
+        "review_status": "REVIEWED",
+    }
+    _write_csv(first, [
+        _row("a1", "Road A-B", "group-a", "development", **reviewed)
+    ])
+    _write_csv(second, [
+        _row("b1", "ROAD A—B", "group-b", "holdout", **reviewed)
+    ])
+
+    with pytest.raises(ValueError, match="Data-quality gate rejected title split leakage"):
+        evaluate_road_classifier_csv(_combine_csvs_for_gate(tmp_path, first, second))
 
 
 def test_same_group_with_formula_title_remains_valid_for_classifier(tmp_path):
@@ -530,24 +596,23 @@ def test_output_paths_cannot_overwrite_inputs_or_each_other(tmp_path):
     _write_csv(first, [_row("a1", "Title A", "group-1")])
     _write_csv(second, [_row("b1", "Title B", "group-2")])
 
-    with pytest.raises(ValueError, match="must not overwrite"):
-        reconcile_review_csvs([first, second], first, tmp_path / "audit.json", tmp_path / "summary.json")
-
-    with pytest.raises(ValueError, match="must be different"):
-        reconcile_review_csvs([first, second], tmp_path / "out.csv", tmp_path / "same.json", tmp_path / "same.json")
+    with pytest.raises(FileExistsError):
+        reconcile_review_csvs([first, second], first.parent)
 
 
 def test_existing_outputs_are_never_overwritten(tmp_path):
     first = tmp_path / "first.csv"
     second = tmp_path / "second.csv"
-    output = tmp_path / "out.csv"
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    keep = output_dir / "keep.txt"
+    keep.write_text("keep", encoding="utf-8")
     _write_csv(first, [_row("a1", "Title A", "group-1")])
     _write_csv(second, [_row("b1", "Title B", "group-2")])
-    output.write_text("keep", encoding="utf-8")
 
     with pytest.raises(FileExistsError):
-        reconcile_review_csvs([first, second], output, tmp_path / "audit.json", tmp_path / "summary.json")
-    assert output.read_text(encoding="utf-8") == "keep"
+        reconcile_review_csvs([first, second], output_dir)
+    assert keep.read_text(encoding="utf-8") == "keep"
 
 
 def test_output_files_are_removed_on_keyboard_interrupt(tmp_path, monkeypatch):
@@ -555,22 +620,21 @@ def test_output_files_are_removed_on_keyboard_interrupt(tmp_path, monkeypatch):
     second = tmp_path / "second.csv"
     _write_csv(first, [_row("a1", "Title A", "group-1")])
     _write_csv(second, [_row("b1", "Title B", "group-2")])
-    output, audit, summary = _paths(tmp_path)
+    output_dir = _paths(tmp_path)[0]
     original_open = Path.open
 
     def interrupt_audit(self, mode="r", *args, **kwargs):
-        if self == audit and mode == "x":
+        if self.name == "audit.json" and mode == "w":
             raise KeyboardInterrupt()
         return original_open(self, mode, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", interrupt_audit)
 
     with pytest.raises(KeyboardInterrupt):
-        reconcile_review_csvs([first, second], output, audit, summary)
+        reconcile_review_csvs([first, second], output_dir)
 
-    assert not output.exists()
-    assert not audit.exists()
-    assert not summary.exists()
+    assert not output_dir.exists()
+    assert not list(tmp_path.glob(".artifacts.tmp-*"))
 
 
 def test_output_files_are_removed_on_third_artifact_disk_error(tmp_path, monkeypatch):
@@ -578,22 +642,21 @@ def test_output_files_are_removed_on_third_artifact_disk_error(tmp_path, monkeyp
     second = tmp_path / "second.csv"
     _write_csv(first, [_row("a1", "Title A", "group-1")])
     _write_csv(second, [_row("b1", "Title B", "group-2")])
-    output, audit, summary = _paths(tmp_path)
+    output_dir = _paths(tmp_path)[0]
     original_open = Path.open
 
     def fail_summary(self, mode="r", *args, **kwargs):
-        if self == summary and mode == "x":
+        if self.name == "summary.json" and mode == "w":
             raise OSError("simulated disk full")
         return original_open(self, mode, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", fail_summary)
 
     with pytest.raises(OSError, match="simulated disk full"):
-        reconcile_review_csvs([first, second], output, audit, summary)
+        reconcile_review_csvs([first, second], output_dir)
 
-    assert not output.exists()
-    assert not audit.exists()
-    assert not summary.exists()
+    assert not output_dir.exists()
+    assert not list(tmp_path.glob(".artifacts.tmp-*"))
 
 
 def test_audit_core_is_independent_of_input_argument_order(tmp_path):
@@ -602,19 +665,13 @@ def test_audit_core_is_independent_of_input_argument_order(tmp_path):
     _write_csv(first, [_row("z1", "Same title", "group-1")])
     _write_csv(second, [_row("a1", "Same title", "group-1", "holdout")])
 
-    audit_a = tmp_path / "audit-a.json"
-    audit_b = tmp_path / "audit-b.json"
-    reconcile_review_csvs(
-        [first, second], tmp_path / "out-a.csv",
-        audit_a, tmp_path / "summary-a.json"
-    )
-    reconcile_review_csvs(
-        [second, first], tmp_path / "out-b.csv",
-        audit_b, tmp_path / "summary-b.json"
-    )
+    out_a = tmp_path / "out-a"
+    out_b = tmp_path / "out-b"
+    reconcile_review_csvs([first, second], out_a)
+    reconcile_review_csvs([second, first], out_b)
 
-    a = json.loads(audit_a.read_text())
-    b = json.loads(audit_b.read_text())
+    a = json.loads((out_a / "audit.json").read_text())
+    b = json.loads((out_b / "audit.json").read_text())
     assert a["inputs"] == b["inputs"]
     assert a["title_components"] == b["title_components"]
     assert a["group_assignments"] == b["group_assignments"]
@@ -625,9 +682,7 @@ def test_at_least_two_inputs_are_required(tmp_path):
     with pytest.raises(ValueError, match="At least two"):
         reconcile_review_csvs(
             [tmp_path / "one.csv"],
-            tmp_path / "out.csv",
-            tmp_path / "audit.json",
-            tmp_path / "summary.json",
+            tmp_path / "out",
         )
 
 
@@ -637,22 +692,18 @@ def test_cli_writes_all_three_artifacts(tmp_path, capsys):
     _write_csv(first, [_row("a1", "Title A", "group-1")])
     _write_csv(second, [_row("b1", "Title B", "group-2", "holdout")])
 
-    output = tmp_path / "reconciled.csv"
-    audit = tmp_path / "audit.json"
-    summary = tmp_path / "summary.json"
+    output_dir = tmp_path / "reconciled"
 
     code = main([
         "--input", str(first),
         "--input", str(second),
-        "--output", str(output),
-        "--audit-output", str(audit),
-        "--summary-output", str(summary),
+        "--output-dir", str(output_dir),
     ])
 
     captured = capsys.readouterr()
     assert code == 0
     assert "RECONCILED" in captured.out
-    assert output.is_file()
-    assert audit.is_file()
-    assert summary.is_file()
-    assert json.loads(summary.read_text())["unique_observations"] == 2
+    assert (output_dir / "reconciled.csv").is_file()
+    assert (output_dir / "audit.json").is_file()
+    summary = json.loads((output_dir / "summary.json").read_text())
+    assert summary["unique_observations"] == 2
