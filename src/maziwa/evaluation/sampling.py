@@ -16,6 +16,8 @@ from typing import Any
 
 from openpyxl import load_workbook
 
+from maziwa.reporting.csv_export import _spreadsheet_safe
+
 
 REVIEW_COLUMNS = (
     "record_id",
@@ -24,6 +26,7 @@ REVIEW_COLUMNS = (
     "split",
     "cohort",
     "source_group",
+    "procuring_entity",
     "source_reference",
     "label_basis",
     "reviewer",
@@ -53,6 +56,10 @@ def _normalise_reference(value: Any) -> str:
     return re.sub(r"\s+", "", text)
 
 
+def _normalise_entity(value: Any) -> str:
+    return " ".join(str(value or "").casefold().split())
+
+
 def prepare_review_sample(
     workbook_path: Path,
     output_path: Path,
@@ -62,10 +69,11 @@ def prepare_review_sample(
     seed: int = 20261231,
 ) -> dict[str, Any]:
     """
-    Sample tender families from every Works row without using classifier output.
+    Sample procuring-entity/tender-reference families from all Works rows.
 
-    All rows with the same normalized tender reference are kept in one split.
-    The requested sample size is a count of tender-reference groups, not rows.
+    A group is shared across workbooks only when both the normalized tender
+    reference and normalized procuring entity match. Rows without either value
+    are isolated by workbook SHA-256, worksheet and row number.
     """
     workbook_path = Path(workbook_path)
     output_path = Path(output_path)
@@ -105,6 +113,13 @@ def prepare_review_sample(
             str(value).strip() if value is not None else ""
             for value in header_row
         ]
+        duplicate_headers = sorted({
+            header for header in headers
+            if header and headers.count(header) > 1
+        })
+        if duplicate_headers:
+            raise ValueError(f"Duplicate Excel columns: {duplicate_headers}")
+
         missing = [
             column for column in REQUIRED_WORKBOOK_COLUMNS
             if column not in headers
@@ -142,22 +157,27 @@ def prepare_review_sample(
             tender_ref = str(tender_ref_value or "").strip()
             normalized_ref = _normalise_reference(tender_ref)
 
-            # A missing tender reference cannot safely link amendments, so
-            # keep that row isolated instead of guessing its identity.
-            group_material = (
-                normalized_ref
-                if normalized_ref
-                else f"missing-reference:{worksheet.title}:{row_number}"
-            )
-            source_group = sha256(
-                group_material.encode("utf-8")
-            ).hexdigest()[:20]
-
             entity_value = (
                 row[positions["Pe"]]
                 if positions["Pe"] < len(row) else None
             )
             entity = str(entity_value or "").strip()
+            normalized_entity = _normalise_entity(entity)
+
+            if normalized_ref and normalized_entity:
+                group_material = (
+                    f"entity:{normalized_entity}\x1ftender-ref:{normalized_ref}"
+                )
+            else:
+                # Missing identity fields cannot safely link records across
+                # workbooks or even within one workbook.
+                group_material = (
+                    f"isolated:{source_hash}:{worksheet.title}:{row_number}"
+                )
+
+            source_group = sha256(
+                group_material.encode("utf-8")
+            ).hexdigest()[:20]
 
             record_id = sha256(
                 f"{source_hash}:{worksheet.title}:{row_number}".encode("utf-8")
@@ -167,10 +187,10 @@ def prepare_review_sample(
                 "record_id": record_id,
                 "title": title,
                 "source_group": source_group,
+                "procuring_entity": entity,
                 "source_reference": (
                     f"{workbook_path.name}#sheet={worksheet.title}&row={row_number}"
                 ),
-                "entity": entity,
                 "tender_ref": tender_ref,
                 "source_row": row_number,
             })
@@ -211,19 +231,24 @@ def prepare_review_sample(
         writer = csv.DictWriter(destination, fieldnames=REVIEW_COLUMNS)
         writer.writeheader()
         for row in sampled_rows:
-            writer.writerow({
+            output_row = {
                 "record_id": row["record_id"],
                 "title": row["title"],
                 "gold_label": "",
                 "split": split_by_group[row["source_group"]],
                 "cohort": "REPRESENTATIVE",
                 "source_group": row["source_group"],
+                "procuring_entity": row["procuring_entity"],
                 "source_reference": row["source_reference"],
                 "label_basis": "",
                 "reviewer": "",
                 "reviewed_at_utc": "",
                 "review_status": "PENDING",
                 "notes": "",
+            }
+            writer.writerow({
+                column: _spreadsheet_safe(value)
+                for column, value in output_row.items()
             })
 
     return {
