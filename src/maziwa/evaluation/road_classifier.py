@@ -18,6 +18,7 @@ from maziwa.ingestion.road_classifier import (
     RoadWorkCategory,
     classify_road_work,
 )
+from maziwa.evaluation.title_normalization import normalize_title_for_split_link
 
 
 LABELS = tuple(category.value for category in RoadWorkCategory)
@@ -171,10 +172,10 @@ def evaluate_road_classifier_csv(input_path: Path) -> dict[str, Any]:
     """
     Evaluate the current classifier against a reviewed CSV dataset.
 
-    PENDING rows are counted but excluded. Reviewed source groups may not cross
-    development/holdout splits, preventing amendment-family leakage.
-    Results are grouped by split and cohort so challenge data cannot inflate
-    representative-market performance.
+    PENDING rows are counted but excluded from metrics. All rows pass a data-
+    quality gate: a source group or normalized title may not cross development
+    and holdout. This catches accidental dataset mistakes; it is not a security
+    guarantee. Results are grouped by split and cohort.
     """
     input_path = Path(input_path)
     if not input_path.is_file():
@@ -183,6 +184,7 @@ def evaluate_road_classifier_csv(input_path: Path) -> dict[str, Any]:
     records: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     group_partitions: dict[str, tuple[str, str]] = {}
+    title_splits: dict[str, tuple[str, str]] = {}
     pending_count = 0
 
     with input_path.open("r", newline="", encoding="utf-8-sig") as source:
@@ -209,26 +211,15 @@ def evaluate_road_classifier_csv(input_path: Path) -> dict[str, Any]:
                 raise ValueError(
                     f"Record {record_id!r} has invalid review_status {status!r}."
                 )
-            if status == "PENDING":
-                pending_count += 1
-                continue
 
             title = (raw.get("title") or "").strip()
-            gold_label = (raw.get("gold_label") or "").strip().upper()
             split = (raw.get("split") or "").strip().lower()
             cohort = (raw.get("cohort") or "").strip().upper()
             source_group = (raw.get("source_group") or "").strip()
             source_reference = (raw.get("source_reference") or "").strip()
-            label_basis = (raw.get("label_basis") or "").strip().upper()
-            reviewer = (raw.get("reviewer") or "").strip()
-            reviewed_at = (raw.get("reviewed_at_utc") or "").strip()
 
             if not title:
                 raise ValueError(f"Record {record_id!r} has an empty title.")
-            if gold_label not in LABELS:
-                raise ValueError(
-                    f"Record {record_id!r} has invalid gold_label {gold_label!r}."
-                )
             if split not in VALID_SPLITS:
                 raise ValueError(
                     f"Record {record_id!r} has invalid split {split!r}."
@@ -241,13 +232,20 @@ def evaluate_road_classifier_csv(input_path: Path) -> dict[str, Any]:
                 raise ValueError(
                     f"Record {record_id!r} requires source_group and source_reference."
                 )
-            if label_basis not in VALID_LABEL_BASES:
+
+            title_key = normalize_title_for_split_link(title)
+            if not title_key:
                 raise ValueError(
-                    f"Record {record_id!r} has invalid label_basis {label_basis!r}."
+                    f"Record {record_id!r} has no searchable title characters."
                 )
-            if not reviewer:
-                raise ValueError(f"Record {record_id!r} requires a reviewer.")
-            _parse_review_timestamp(reviewed_at, record_id)
+            prior_title = title_splits.get(title_key)
+            if prior_title is not None and prior_title[0] != split:
+                raise ValueError(
+                    "Data-quality gate rejected title split leakage: "
+                    f"records {prior_title[1]!r} ({prior_title[0]}) and "
+                    f"{record_id!r} ({split}) share normalized title {title_key!r}."
+                )
+            title_splits.setdefault(title_key, (split, record_id))
 
             partition = (split, cohort)
             prior_partition = group_partitions.setdefault(source_group, partition)
@@ -255,6 +253,27 @@ def evaluate_road_classifier_csv(input_path: Path) -> dict[str, Any]:
                 raise ValueError(
                     f"Source group {source_group!r} crosses split/cohort partitions."
                 )
+
+            if status == "PENDING":
+                pending_count += 1
+                continue
+
+            gold_label = (raw.get("gold_label") or "").strip().upper()
+            label_basis = (raw.get("label_basis") or "").strip().upper()
+            reviewer = (raw.get("reviewer") or "").strip()
+            reviewed_at = (raw.get("reviewed_at_utc") or "").strip()
+
+            if gold_label not in LABELS:
+                raise ValueError(
+                    f"Record {record_id!r} has invalid gold_label {gold_label!r}."
+                )
+            if label_basis not in VALID_LABEL_BASES:
+                raise ValueError(
+                    f"Record {record_id!r} has invalid label_basis {label_basis!r}."
+                )
+            if not reviewer:
+                raise ValueError(f"Record {record_id!r} requires a reviewer.")
+            _parse_review_timestamp(reviewed_at, record_id)
 
             assessment = classify_road_work(title)
             records.append({
