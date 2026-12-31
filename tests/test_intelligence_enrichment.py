@@ -56,6 +56,9 @@ def test_road_network_operations_do_not_become_road_works():
     assert opportunity.category is OpportunityType.ROAD_NETWORK_OPERATIONS
     assert opportunity.is_candidate is True
     assert opportunity.review_required is True
+    assert classify_opportunity_type(
+        "Axle load control operations"
+    ).category is OpportunityType.ROAD_NETWORK_OPERATIONS
 
 
 def test_opportunity_taxonomy_reuses_existing_road_classifier():

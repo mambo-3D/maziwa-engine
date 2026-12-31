@@ -4,7 +4,7 @@ Excel Tender Reader
 
 Purpose:
     Read tender records from an Excel workbook.
-    Find possible road-work and related-infrastructure tenders.
+    Find road works, related infrastructure, and road-network operations.
     Never modify the original Excel file.
 
 Classifications are screening signals, not verified road projects.
@@ -38,10 +38,11 @@ def read_road_tender_candidates(
     """
     Read possible road-work tenders from a preserved workbook.
 
-    Only records in the Works category are considered. Titles are classified
-    as DIRECT_ROAD_WORK, RELATED_INFRASTRUCTURE, POSSIBLE_MATCH or
-    NOT_ROAD_WORK. The first three categories are retained for human review;
-    incidental road location references for unrelated facilities are excluded.
+    Only records in the Works category are considered. Road-work candidates
+    are retained using the existing title classifier. Explicit road-network
+    operations are retained separately even when they are NOT_ROAD_WORK, so
+    operational procurement is not mislabeled as physical road construction.
+    Incidental road-location references remain excluded.
 
     By default, scan the complete worksheet. Pass a positive limit only
     when a caller deliberately wants to cap the number of candidates.

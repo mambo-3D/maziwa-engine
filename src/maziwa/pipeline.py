@@ -50,7 +50,7 @@ def ingest_excel_workbook(
     Processing order:
         1. Preserve and verify the original bytes.
         2. Extract candidates from the preserved copy, never the original.
-        3. Store source, acquisition, sightings, and provenance in V4.
+        3. Store source, acquisition, sightings, and provenance in V5.
 
     By default, the complete worksheet is scanned. A positive limit can
     be supplied when a caller deliberately wants to cap extraction.

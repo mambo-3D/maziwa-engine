@@ -28,7 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--database",
         type=Path,
         default=Path("data/maziwa-v5.db"),
-        help="V4 SQLite database path.",
+        help="V5 SQLite database path.",
     )
     parser.add_argument(
         "--evidence-root",
@@ -66,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    """Run one V4 import and print its summary."""
+    """Run one V5 import and print its summary."""
 
     args = build_parser().parse_args()
 
