@@ -376,3 +376,7 @@ the `Rd` abbreviation, gravelling variants, bridges, culverts, drainage,
 incidental location references and obvious non-road works. It is a rule test
 set, not a statistically representative sample. Expand it with reviewed,
 lawfully obtained real-world titles before making completeness claims.
+
+## Opportunity and geographic enrichment
+
+Maziwa keeps road-work screening, road-network opportunity type, and KURA reference-based geographic resolution separate. See [Opportunity and geographic enrichment](docs/opportunity-enrichment.md) for supported classifications, limitations, and review requirements.

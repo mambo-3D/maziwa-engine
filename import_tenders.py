@@ -1,8 +1,8 @@
 """
 Maziwa Intelligence Engine
-V4 Tender Import Command
+V5 Tender Import Command
 
-Import an already-authorized local Excel workbook through the V4 pipeline.
+Import an already-authorized local Excel workbook through the V5 pipeline.
 This command does not download source files.
 """
 
@@ -16,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the command-line interface."""
 
     parser = argparse.ArgumentParser(
-        description="Preserve and import an authorized tender workbook into V4."
+        description="Preserve and import an authorized tender workbook into V5."
     )
     parser.add_argument(
         "--source",
@@ -27,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--database",
         type=Path,
-        default=Path("data/maziwa.db"),
+        default=Path("data/maziwa-v5.db"),
         help="V4 SQLite database path.",
     )
     parser.add_argument(
@@ -82,7 +82,7 @@ def main() -> int:
         limit=args.limit,
     )
 
-    print("\n=== MAZIWA V4 IMPORT REPORT ===")
+    print("\n=== MAZIWA V5 IMPORT REPORT ===")
     print(f"Evidence SHA-256: {result.evidence.sha256}")
     print(f"Evidence path: {result.evidence.storage_path}")
     print(f"Evidence already existed: {result.evidence.duplicate}")
@@ -92,7 +92,7 @@ def main() -> int:
     print(f"New sightings: {result.sightings_inserted}")
     print(f"New acquisition links: {result.links_inserted}")
     print(f"Existing sightings skipped: {result.sightings_skipped}")
-    print(f"V4 database: {args.database}")
+    print(f"V5 database: {args.database}")
 
     return 0
 

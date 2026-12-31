@@ -22,6 +22,7 @@ REPORT_COLUMNS = (
     "procurement_category",
     "published_at",
     "close_at",
+    "addendum_added",
     "tender_status",
     "previous_close_at",
     "chronology_basis",
@@ -52,6 +53,15 @@ REPORT_COLUMNS = (
     "first_ingested_at_utc",
     "last_ingested_at_utc",
     "last_observed_at_utc",
+    "opportunity_type",
+    "opportunity_type_reason",
+    "opportunity_type_basis",
+    "opportunity_type_review_required",
+    "geographic_region",
+    "geographic_region_status",
+    "geographic_region_basis",
+    "geographic_region_reference_code",
+    "geographic_region_review_required",
 )
 
 
@@ -94,6 +104,12 @@ def write_tender_report(results: list[dict], output: TextIO) -> int:
         row["evidence_integrity_status"] = integrity_status
         row["road_work_review_required"] = (
             "yes" if result.get("road_work_review_required") else "no"
+        )
+        row["opportunity_type_review_required"] = (
+            "yes" if result.get("opportunity_type_review_required") else "no"
+        )
+        row["geographic_region_review_required"] = (
+            "yes" if result.get("geographic_region_review_required") else "no"
         )
         row["deadline_alert_pending"] = "yes" if alert_pending else "no"
         row["unresolved_deadline_conflict"] = (

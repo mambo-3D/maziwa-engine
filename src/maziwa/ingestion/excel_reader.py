@@ -16,6 +16,7 @@ from typing import Any
 from openpyxl import load_workbook
 
 from maziwa.ingestion.road_classifier import classify_road_work
+from maziwa.ingestion.opportunity_type import classify_opportunity_type
 
 
 REQUIRED_COLUMNS = (
@@ -112,11 +113,21 @@ def read_road_tender_candidates(
                 continue
 
             assessment = classify_road_work(record["title"])
-            if not assessment.is_candidate:
+            opportunity = classify_opportunity_type(
+                record["title"],
+                road_assessment=assessment,
+            )
+            if not assessment.is_candidate and not opportunity.is_candidate:
                 continue
 
+            # Keep the road-work label truthful. Network operations can be a
+            # relevant road-sector opportunity without being physical road work.
             record["road_work_classification"] = assessment.category.value
             record["road_work_reason"] = assessment.reason
+            record["opportunity_type"] = opportunity.category.value
+            record["opportunity_type_reason"] = opportunity.reason
+            record["opportunity_type_basis"] = "TITLE_RULES"
+            record["opportunity_type_review_required"] = opportunity.review_required
             candidates.append(record)
 
             if limit is not None and len(candidates) >= limit:

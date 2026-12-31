@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 import sqlite3
 
+from maziwa.geography.kura_region import resolve_kura_region
+from maziwa.ingestion.opportunity_type import classify_opportunity_type
 from maziwa.ingestion.road_classifier import classify_road_work
 from maziwa.preservation.verification import verify_evidence_object
 
@@ -521,6 +523,24 @@ def _search(
             result["road_work_reason"] = road_assessment.reason
             result["road_work_classification_basis"] = "TITLE_ONLY"
             result["road_work_review_required"] = road_assessment.is_candidate
+
+            opportunity = classify_opportunity_type(
+                result.get("title"),
+                road_assessment=road_assessment,
+            )
+            result["opportunity_type"] = opportunity.category.value
+            result["opportunity_type_reason"] = opportunity.reason
+            result["opportunity_type_basis"] = "TITLE_RULES"
+            result["opportunity_type_review_required"] = opportunity.review_required
+
+            region = resolve_kura_region(result.get("tender_ref"))
+            result["geographic_region"] = (
+                region.region.value if region.region is not None else None
+            )
+            result["geographic_region_status"] = region.status
+            result["geographic_region_basis"] = region.basis
+            result["geographic_region_reference_code"] = region.reference_code
+            result["geographic_region_review_required"] = region.review_required
 
             event_key = _deadline_event_key(result)
             review = latest_reviews.get(event_key) if event_key else None

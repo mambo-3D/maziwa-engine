@@ -3,7 +3,7 @@ Maziwa Intelligence Engine
 Local Excel Ingestion Pipeline
 
 Purpose:
-    Connect evidence preservation, extraction, and V4 storage
+    Connect evidence preservation, extraction, and V5 storage
     into one repeatable operation for an already-authorized local file.
 
 This module does not download sources or bypass access controls.
