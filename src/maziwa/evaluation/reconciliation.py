@@ -320,6 +320,13 @@ def reconcile_review_csvs(
         row["review_status"] == "PENDING" for row in reconciled_rows
     )
 
+    csv_stream = io.StringIO(newline="")
+    writer = csv.DictWriter(csv_stream, fieldnames=REVIEW_COLUMNS)
+    writer.writeheader()
+    writer.writerows(reconciled_rows)
+    csv_content = csv_stream.getvalue()
+    csv_hash = sha256(csv_content.encode("utf-8")).hexdigest()
+
     created_at = datetime.now(timezone.utc).isoformat()
     summary = {
         "report_format": "maziwa-road-classifier-reconciliation-summary-v1",
@@ -336,6 +343,12 @@ def reconcile_review_csvs(
         "source_groups_by_final_split": group_counts,
         "observations_by_final_split": observation_counts,
         "pending_observations": pending_observations,
+        "output_files": {
+            "reconciled_csv": Path(output_path).name,
+            "audit_json": Path(audit_path).name,
+            "summary_json": Path(summary_path).name,
+        },
+        "reconciled_csv_sha256": csv_hash,
         "policy": {
             "grouping_key": "source_group",
             "observation_identity": "source_group + normalized title",
@@ -363,13 +376,8 @@ def reconcile_review_csvs(
         "observations": observation_audit,
     }
 
-    csv_stream = io.StringIO(newline="")
-    writer = csv.DictWriter(csv_stream, fieldnames=REVIEW_COLUMNS)
-    writer.writeheader()
-    writer.writerows(reconciled_rows)
-
     payloads = [
-        (Path(output_path), csv_stream.getvalue()),
+        (Path(output_path), csv_content),
         (Path(audit_path), json.dumps(audit, indent=2, sort_keys=True) + "\n"),
         (Path(summary_path), json.dumps(summary, indent=2, sort_keys=True) + "\n"),
     ]
@@ -378,16 +386,13 @@ def reconcile_review_csvs(
     try:
         for path, content in payloads:
             with path.open("x", encoding="utf-8", newline="") as stream:
+                created_paths.append(path)
                 stream.write(content)
-            created_paths.append(path)
     except Exception:
         for path in created_paths:
             path.unlink(missing_ok=True)
         raise
 
-    summary["output_file"] = Path(output_path).name
-    summary["audit_file"] = Path(audit_path).name
-    summary["summary_file"] = Path(summary_path).name
     return summary
 
 
