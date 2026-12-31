@@ -50,8 +50,10 @@ def test_sampler_selects_only_works_and_keeps_reference_groups_together(tmp_path
         grouped_splits.setdefault(row["source_group"], set()).add(row["split"])
     assert all(len(splits) == 1 for splits in grouped_splits.values())
 
-    ref_one = [row for row in rows if "REF-001" in row["source_reference"]]
-    assert len(ref_one) == 2
+    group_counts = {}
+    for row in rows:
+        group_counts[row["source_group"]] = group_counts.get(row["source_group"], 0) + 1
+    assert sorted(group_counts.values()) == [1, 1, 2]
 
 
 def test_sampler_is_reproducible_with_same_seed(tmp_path):
