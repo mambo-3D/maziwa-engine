@@ -104,3 +104,36 @@ Do not publish a single accuracy figure without the sample size, cohort, time wi
 Start with a representative sample selected from the full `Works` procurement population for a clearly stated county/source and period. Add a separate challenge cohort with hard positives and hard negatives. Have at least two people independently label a subset, adjudicate disagreements, and keep the holdout group untouched.
 
 The first report is a baseline. Do not invent pass thresholds before seeing the class distribution and error types.
+
+
+## Preparing a representative sample from a local workbook
+
+The repository includes a sampler that selects tender-reference groups from
+all rows whose procurement category is `Works`. It does not call the road
+classifier when selecting records.
+
+```bash
+python prepare_road_classifier_review.py \
+  --source apiactive-tenders.xlsx \
+  --output data/road-classifier-reviewed.csv \
+  --sample-groups 200 \
+  --holdout-fraction 0.25 \
+  --seed 20261231
+```
+
+The sampler:
+- chooses groups randomly with a reproducible seed;
+- keeps rows with the same normalized tender reference in one split;
+- marks every row `PENDING`;
+- records the workbook filename and worksheet row as a source reference;
+- stores only titles and review metadata in the CSV.
+
+The sample size is a number of tender-reference groups, not necessarily the
+number of rows. Missing tender references are isolated rather than guessed.
+The generated CSV is local under `data/`, which is Git-ignored. The workbook
+is not uploaded or copied by the sampler.
+
+The initial sample is a population baseline only to the extent that the source
+workbook itself represents the declared Works population. Record its coverage
+limitations, especially if it contains only one portal, one county or one
+time period.
