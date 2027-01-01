@@ -2,7 +2,7 @@
 Maziwa Intelligence Engine
 Procurement Report Command
 
-Search the V3 evidence database and export a provenance-aware CSV report.
+Search the V6 evidence database and export a provenance-aware CSV report.
 The command is read-only with respect to the database.
 """
 
@@ -23,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--database",
         type=Path,
         required=True,
-        help="Path to an existing V3 SQLite database.",
+        help="Path to an existing V6 SQLite database.",
     )
     parser.add_argument(
         "--evidence-root",
