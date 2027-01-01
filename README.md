@@ -68,7 +68,7 @@ The report requires an explicit `--as-of` date. The closing date is treated at c
 
 ```bash
 python report_tenders.py \
-  --database data/maziwa-v5.sqlite3 \
+  --database data/maziwa-v6.sqlite3 \
   --open-tenders \
   --as-of 2027-01-15 \
   --output reports/open-tenders.csv
