@@ -361,7 +361,7 @@ def test_failure_after_migration_writes_rolls_back_all_changes(
             table: connection.execute(
                 f"SELECT COUNT(*) FROM {table}"
             ).fetchone()[0]
-            for table in v5_tables
+            for table in v6_tables
         }
 
         assert counts == {
@@ -412,7 +412,7 @@ def test_failure_after_migration_writes_rolls_back_all_changes(
         )
     }
 
-    assert not set(v5_tables).intersection(existing_tables)
+    assert not set(v6_tables).intersection(existing_tables)
 
     # Confirm that the complete original legacy record is unchanged.
     legacy_after = connection.execute(
