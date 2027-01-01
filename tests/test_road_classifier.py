@@ -42,3 +42,20 @@ def test_rd_abbreviation_and_gravelling_spelling_are_supported():
         classify_road_work("Graveling of Road 14").category.value
         == "DIRECT_ROAD_WORK"
     )
+
+
+@pytest.mark.parametrize(
+    "title, expected",
+    [
+        ("Upgrading of Mombasa Road", "DIRECT_ROAD_WORK"),
+        (
+            "UPGRADING TO BITUMEN STANDARD OF TETU ROAD",
+            "POSSIBLE_MATCH",
+        ),
+        ("Upgraded Mombasa Road", "DIRECT_ROAD_WORK"),
+        ("Construction of classroom near main road", "NOT_ROAD_WORK"),
+    ],
+)
+def test_upgrade_verb_forms_and_long_road_titles(title, expected):
+    """Recognize the real 'upgrading' spelling without broadening location matches."""
+    assert classify_road_work(title).category.value == expected
