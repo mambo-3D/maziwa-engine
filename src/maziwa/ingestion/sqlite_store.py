@@ -874,7 +874,7 @@ def create_sighting_tables(
     _legacy_migration: bool = False,
 ) -> None:
     """
-    Create a fresh V6 database or upgrade an existing V2/V3/V4 database.
+    Create a fresh V6 database or upgrade an existing V2/V3/V4/V5 database.
 
     V0 -> V6:
         Create the evidence model, review log and record-integrity ledger.
@@ -979,7 +979,7 @@ def create_sighting_tables(
     # -----------------------------------------------------
 
     if current_version == 4:
-        connection.execute("SAVEPOINT maziwa_v5_upgrade")
+        connection.execute("SAVEPOINT maziwa_v6_from_v4")
         try:
             from maziwa.preservation.record_integrity import (
                 append_missing_record_fingerprints,
@@ -1009,9 +1009,9 @@ def create_sighting_tables(
 
             connection.execute("PRAGMA user_version = 6")
             _verify_storage_schema(connection)
-            connection.execute("RELEASE SAVEPOINT maziwa_v5_upgrade")
+            connection.execute("RELEASE SAVEPOINT maziwa_v6_from_v4")
         except Exception:
-            connection.execute("ROLLBACK TO SAVEPOINT maziwa_v5_upgrade")
+            connection.execute("ROLLBACK TO SAVEPOINT maziwa_v6_from_v4")
             connection.execute("RELEASE SAVEPOINT maziwa_v5_upgrade")
             raise
         return
