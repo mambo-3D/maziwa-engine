@@ -100,6 +100,10 @@ The report provides results separately for each split and cohort, including conf
 
 Do not publish a single accuracy figure without the sample size, cohort, time window, population and label basis. A small dataset is useful for discovering bugs, not for claiming market coverage.
 
+## Classifier change history
+
+- **2027-01-01:** Recognize the English verb form `upgrading` in addition to `upgrade`, `upgrades` and `upgraded`. This changes candidate discovery: a title such as `UPGRADING OF MOMBASA ROAD` is now retained as `DIRECT_ROAD_WORK`. The scanned title `UPGRADING TO BITUMEN STANDARD OF TETU ROAD` also matches the existing `bitumen` road-action token; it is not, by itself, proof that the malformed `upgrading` inflection caused that row to be excluded. Keep previously generated pilot reports and frozen review samples unchanged; generate separately named outputs when adopting this rule change. This is a rule correction, not evidence that all newly retained titles are relevant road projects.
+
 ## Preparing representative samples from local workbooks
 
 The sampler selects tender-family groups from all rows whose procurement category is `Works`. It does not call the road classifier when selecting records.

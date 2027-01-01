@@ -44,7 +44,7 @@ _ROAD_ACTION = (
     r"repair(?:s|ed|ing)?|"
     r"grad(?:e|ed|ing)|"
     r"re-?gravel{1,2}ing|gravel{1,2}ing|"
-    r"upgrade(?:s|d|ing)?|"
+    r"upgrad(?:e|es|ed|ing)|"
     r"improv(?:e|ed|ing|ement|ements)|"
     r"reseal(?:ed|ing)?|"
     r"resurf(?:ace|aced|acing)|"
@@ -65,7 +65,7 @@ _GENERAL_WORK_ACTION = re.compile(
     r"rehabilitat(?:e|ed|ing|ion)|maint(?:ain(?:ed|ing)?|enance)|"
     r"repair(?:s|ed|ing)?|replace(?:ment|d|ing)?|"
     r"install(?:ation|ed|ing)?|improv(?:e|ed|ing|ement|ements)|"
-    r"upgrade(?:s|d|ing)?|desilt(?:ing|ed)?|dredg(?:e|ed|ing)|"
+    r"upgrad(?:e|es|ed|ing)|desilt(?:ing|ed)?|dredg(?:e|ed|ing)|"
     r"protect(?:ion|ed|ing)?|excavat(?:e|ed|ion|ing)|"
     r"clear(?:ance|ed|ing)|works?)\b",
     flags=re.IGNORECASE,
