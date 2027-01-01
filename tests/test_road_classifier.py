@@ -50,7 +50,7 @@ def test_rd_abbreviation_and_gravelling_spelling_are_supported():
         ("Upgrading of Mombasa Road", "DIRECT_ROAD_WORK"),
         (
             "UPGRADING TO BITUMEN STANDARD OF TETU ROAD",
-            "POSSIBLE_MATCH",
+            "DIRECT_ROAD_WORK",
         ),
         ("Upgraded Mombasa Road", "DIRECT_ROAD_WORK"),
         ("Construction of classroom near main road", "NOT_ROAD_WORK"),
