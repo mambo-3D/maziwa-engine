@@ -70,8 +70,20 @@ RECORD_TABLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("review_id", "event_key", "review_status", "reviewer", "review_note", "reviewed_at_utc"),
         ("review_id",),
     ),
+    "sighting_evidence_links": (
+        (
+            "evidence_link_id",
+            "acquisition_id",
+            "sighting_id",
+            "evidence_role",
+            "link_basis",
+            "link_note",
+            "linked_at_utc",
+        ),
+        ("evidence_link_id",),
+    ),
     # The preserved V0 table is included when present. Its original values
-    # remain part of the historical provenance after V0 -> V5 migration.
+    # remain part of the historical provenance after V0 -> V6 migration.
     "tender_candidates": (
         (
             "tender_ref",
@@ -600,7 +612,7 @@ def make_integrity_checkpoint(connection: sqlite3.Connection) -> dict[str, Any]:
 
     payload = {
         "format": "maziwa-record-integrity-checkpoint-v1",
-        "schema_version": 5,
+        "schema_version": 6,
         "ledger_entry_count": summary["ledger_entries"],
         "head_entry_sha256": summary["head_entry_sha256"],
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -633,7 +645,7 @@ def verify_integrity_checkpoint(
 
     if checkpoint.get("format") != "maziwa-record-integrity-checkpoint-v1":
         errors.append("unsupported_checkpoint_format")
-    if checkpoint.get("schema_version") != 5:
+    if checkpoint.get("schema_version") not in {5, 6}:
         errors.append("unsupported_checkpoint_schema_version")
     if not isinstance(checkpoint.get("created_at_utc"), str):
         errors.append("invalid_checkpoint_timestamp")
