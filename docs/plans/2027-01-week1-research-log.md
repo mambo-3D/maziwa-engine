@@ -61,3 +61,35 @@ Sources:
 | Customer conversations / payments | None recorded at this point |
 
 No contact details, private customer information or payment records belong in this repository.
+
+## Correction — 2 January 2027: KeRRA 047 eligibility wording
+
+A second, closer review of the official KeRRA tender document changes the status of the Grandy–Gorilla sample entry.
+
+The official KeRRA Road Works Region Procured listing, checked on 2 January 2027, still shows reference `KERRA/08/39/R10/26/27/047` with a closing time of **4 January 2027 at 11:00 a.m. EAT**, and displays NCA classes 6, 7 and 8.
+
+However, the tender document contains an internal eligibility conflict:
+
+- ITT 3.12 says NCA registration is **not a condition for tender**, but is a condition for contract award and signature.
+- Section III, preliminary evaluation item 2, says the tenderer must be registered/prequalified in KeRRA Mombasa Region for FY 2025–2027.
+- Section III, item 9, says a current NCA certificate in category **“NCA 6,7 AND 8” together with a valid NCA practising licence** must be submitted.
+- The invitation and TDS also restrict the tender to contractors registered in Mombasa Region.
+
+Do not infer whether the NCA phrase means one of the listed classes or all three, and do not reconcile the ITT/Section III conflict by assumption. The correct customer-facing status is **NEEDS REVIEW — NOT ACTIONABLE pending written clarification or an official addendum**.
+
+The TDS also says no tender security is required but a Tender-Securing Declaration is required. The tenderer is encouraged/requested to familiarise themselves with the site; no mandatory pre-tender visit certificate was identified in the TDS.
+
+Source links:
+- [KeRRA live listing](https://kerra.go.ke/road-works-region-procured/)
+- [Official tender document](https://kerra.go.ke/wp-content/uploads/2026/12/047.pdf)
+- [NCA contractor register](https://www.nca.go.ke/registered-contractors)
+
+### Prospect-register check
+
+The first five company prospects have public business contact channels and road/civil service descriptions, but the current NCA register returned no individual company records through this research access. This is a limitation of the lookup, **not evidence that the companies are unregistered**. Keep their registration number, road-work category, county, practising-licence status and certificate status as `NOT VERIFIED` until each exact legal name or registration number is checked in the official NCA register.
+
+Mabrouk Trading Company Limited's own website claims Road Works Contractor (NCA 4); record this only as a company-reported statement, not as an official NCA confirmation.
+
+### Week 1 sample decision
+
+KeRRA 047 can be shown as an example of Maziwa identifying conflicting requirements and preventing a potentially misleading alert. It must not be described as a verified actionable opportunity until the authority clarifies the conflict. Recheck the live deadline and any addendum immediately before any sample is sent.
