@@ -46,7 +46,7 @@ def _read_legacy_snapshot(database_path: Path) -> tuple[int, list[tuple]]:
 
 
 def _table_counts(database_path: Path) -> dict[str, int]:
-    """Return row counts for all migrated V5 tables."""
+    """Return row counts for all migrated V6 tables."""
 
     connection = sqlite3.connect(database_path)
     try:
@@ -57,6 +57,7 @@ def _table_counts(database_path: Path) -> dict[str, int]:
             "acquisition_sightings",
             "legacy_sighting_metadata",
             "deadline_alert_reviews",
+            "sighting_evidence_links",
             "record_integrity",
         )
         return {
@@ -135,12 +136,12 @@ def rehearse_legacy_migration(
     migration_summary = migrate_legacy_database(rehearsal_path, evidence_root)
 
     migrated_version, migrated_legacy_rows = _read_legacy_snapshot(rehearsal_path)
-    if migrated_version != 5 or migrated_legacy_rows != source_rows_before:
+    if migrated_version != 6 or migrated_legacy_rows != source_rows_before:
         raise RuntimeError("Post-migration legacy preservation verification failed.")
 
     counts_before_retry = _table_counts(rehearsal_path)
 
-    # A second migration must be rejected and must not change the V5 copy.
+    # A second migration must be rejected and must not change the V6 copy.
     try:
         migrate_legacy_database(rehearsal_path, evidence_root)
     except RuntimeError as exc:
@@ -151,11 +152,11 @@ def rehearse_legacy_migration(
 
     counts_after_retry = _table_counts(rehearsal_path)
     if counts_after_retry != counts_before_retry:
-        raise RuntimeError("Rejected repeat migration changed V5 table counts.")
+        raise RuntimeError("Rejected repeat migration changed V6 table counts.")
 
     version_after_retry, legacy_after_retry = _read_legacy_snapshot(rehearsal_path)
-    if version_after_retry != 5 or legacy_after_retry != source_rows_before:
-        raise RuntimeError("Rejected repeat migration changed the V5 database.")
+    if version_after_retry != 6 or legacy_after_retry != source_rows_before:
+        raise RuntimeError("Rejected repeat migration changed the V6 database.")
 
     # Re-open the original source and compare its logical contents.
     source_version_after, source_rows_after = _read_legacy_snapshot(database_path)
@@ -169,7 +170,7 @@ def rehearse_legacy_migration(
         "rehearsal_database": str(rehearsal_path),
         "rehearsal_schema_version": version_after_retry,
         "migration": migration_summary,
-        "v5_table_counts": counts_after_retry,
+        "v6_table_counts": counts_after_retry,
         "repeat_migration": "rejected_without_changes",
         "source_database_unchanged": True,
     }
