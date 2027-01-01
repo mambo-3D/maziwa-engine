@@ -116,7 +116,7 @@ def test_legacy_migration_preserves_records_and_metadata(tmp_path):
     result = migrate_legacy_database(database, evidence_root)
 
     # Verify the migration summary.
-    assert result["schema_version"] == 5
+    assert result["schema_version"] == 6
     assert result["legacy_records_preserved"] == 1
     assert result["sources_migrated"] == 1
     assert result["acquisitions_reconstructed"] == 1
@@ -343,14 +343,15 @@ def test_failure_after_migration_writes_rolls_back_all_changes(
 
     connection.close()
 
-    # These are the V5 tables that migration should create.
-    v5_tables = (
+    # These are the V6 tables that migration should create.
+    v6_tables = (
         "source_files",
         "source_acquisitions",
         "tender_sightings",
         "acquisition_sightings",
         "legacy_sighting_metadata",
         "deadline_alert_reviews",
+        "sighting_evidence_links",
         "record_integrity",
     )
 
@@ -370,6 +371,7 @@ def test_failure_after_migration_writes_rolls_back_all_changes(
             "acquisition_sightings": 1,
             "legacy_sighting_metadata": 1,
             "deadline_alert_reviews": 0,
+            "sighting_evidence_links": 0,
             "record_integrity": 6,
         }
 
@@ -428,7 +430,7 @@ def test_failure_after_migration_writes_rolls_back_all_changes(
 
 
 def test_second_migration_is_rejected(tmp_path):
-    """A database that is already V5 must reject another V0 migration."""
+    """A database that is already V6 must reject another V0 migration."""
 
     database, evidence_root = make_legacy_database(tmp_path)
 
@@ -479,7 +481,7 @@ def test_second_migration_is_rejected(tmp_path):
 
 
 def test_ingestion_succeeds_after_legacy_migration(tmp_path):
-    """A migrated V5 database must accept new sightings."""
+    """A migrated V6 database must accept new sightings."""
 
     database, evidence_root = make_legacy_database(tmp_path)
 
@@ -529,10 +531,10 @@ def test_ingestion_succeeds_after_legacy_migration(tmp_path):
 
     assert legacy_after == legacy_before
 
-    # Verify that the schema is still V5.
+    # Verify that the schema is still V6.
     assert connection.execute(
         "PRAGMA user_version"
-    ).fetchone()[0] == 5
+    ).fetchone()[0] == 6
 
     # Verify both historical and new source files exist.
     assert connection.execute(
