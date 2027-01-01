@@ -1,5 +1,8 @@
 """Tests for cross-source supporting evidence registration."""
 
+import csv
+import io
+import json
 import sqlite3
 
 import pytest
@@ -10,6 +13,9 @@ from maziwa.ingestion.sqlite_store import (
     save_sightings,
 )
 from maziwa.preservation.record_integrity import verify_record_integrity
+from maziwa.preservation.store import EvidenceStore
+from maziwa.reporting.csv_export import write_tender_report
+from maziwa.reporting.search import search_tenders
 
 
 TENDER_REF = "KURA/RMLF/COR/197/2026-2027"
@@ -204,3 +210,71 @@ def test_v5_database_migrates_to_v6_without_losing_tender_rows(tmp_path):
         assert verify_record_integrity(connection)["ok"] is True
     finally:
         connection.close()
+
+
+def test_search_and_csv_expose_verified_supporting_evidence(tmp_path):
+    database = tmp_path / "maziwa.db"
+    _seed_tender(database)
+
+    evidence_root = tmp_path / "evidence"
+    original_notice = tmp_path / "kura-notice.pdf"
+    original_notice.write_bytes(b"%PDF-1.7\nverified fictional notice bytes")
+    preserved = EvidenceStore(evidence_root).preserve(original_notice)
+
+    register_sighting_evidence(
+        database_path=database,
+        source_file=preserved.original_filename,
+        source_sha256=preserved.sha256,
+        source_size_bytes=preserved.size_bytes,
+        acquisition_key="verified-notice-001",
+        tender_ref=TENDER_REF,
+        evidence_role="TENDER_NOTICE",
+        link_basis="The tender reference matches the existing observation.",
+        link_note="Supporting source is independently hash-verified.",
+        source_url="https://example.test/notice.pdf",
+    )
+
+    results = search_tenders(
+        database,
+        query=TENDER_REF,
+        evidence_root=evidence_root,
+    )
+
+    assert len(results) == 1
+    result = results[0]
+    assert result["supporting_evidence_count"] == 1
+    assert result["supporting_evidence_integrity_status"] == "VERIFIED"
+    assert result["supporting_evidence"][0]["evidence_role"] == "TENDER_NOTICE"
+    assert result["supporting_evidence"][0]["evidence_integrity_status"] == "VERIFIED"
+
+    exported_evidence = json.loads(result["supporting_evidence_json"])
+    assert exported_evidence[0]["source_sha256"] == preserved.sha256
+    assert exported_evidence[0]["source_url"] == "https://example.test/notice.pdf"
+
+    output = io.StringIO()
+    write_tender_report(results, output)
+    csv_row = next(csv.DictReader(io.StringIO(output.getvalue())))
+
+    assert csv_row["supporting_evidence_count"] == "1"
+    assert csv_row["supporting_evidence_integrity_status"] == "VERIFIED"
+    csv_evidence = json.loads(csv_row["supporting_evidence_json"])
+    assert csv_evidence[0]["source_sha256"] == preserved.sha256
+
+
+def test_search_flags_missing_linked_supporting_evidence(tmp_path):
+    database = tmp_path / "maziwa.db"
+    _seed_tender(database)
+    _register_notice(database)
+
+    results = search_tenders(
+        database,
+        query=TENDER_REF,
+        evidence_root=tmp_path / "empty-evidence",
+    )
+
+    assert len(results) == 1
+    result = results[0]
+    assert result["supporting_evidence_count"] == 1
+    assert result["supporting_evidence_integrity_status"] == "ISSUES"
+    assert result["supporting_evidence"][0]["evidence_integrity_status"] == "MISSING"
+    assert result["human_review_required"] is True
