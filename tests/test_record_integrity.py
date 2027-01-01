@@ -1,4 +1,4 @@
-"""V5 historical record fingerprint and hash-chain tests."""
+"""V6 historical record fingerprint and hash-chain tests."""
 
 import json
 import sqlite3
@@ -18,7 +18,7 @@ def _save(database, acquisition_key="acq-001", source_sha256="a" * 64):
     return save_sightings(
         records=[
             {
-                "tender_ref": "TEST/V5/001",
+                "tender_ref": "TEST/V6/001",
                 "title": "Fictional bridge maintenance tender",
                 "Pe": "Example County",
                 "Procurement Method": "Open Tender",
@@ -90,13 +90,13 @@ def test_deadline_review_is_also_fingerprinted(tmp_path):
         connection.close()
 
 
-def test_v4_to_v5_upgrade_baselines_existing_rows(tmp_path):
+def test_v4_to_v6_upgrade_baselines_existing_rows(tmp_path):
     database = tmp_path / "maziwa.db"
     _save(database)
 
     connection = sqlite3.connect(database)
     try:
-        # Recreate a genuine V4 shape by removing only V5 ledger objects.
+        # Recreate a genuine V4 shape by removing V6 ledger and evidence-link objects.
         triggers = connection.execute(
             """
             SELECT name FROM sqlite_master
@@ -106,12 +106,19 @@ def test_v4_to_v5_upgrade_baselines_existing_rows(tmp_path):
         for (name,) in triggers:
             connection.execute(f'DROP TRIGGER "{name}"')
         connection.execute("DROP TABLE record_integrity")
+        for trigger_name in (
+            "sighting_evidence_links_no_update",
+            "sighting_evidence_links_no_delete",
+            "sighting_evidence_links_no_replace",
+        ):
+            connection.execute(f'DROP TRIGGER "{trigger_name}"')
+        connection.execute("DROP TABLE sighting_evidence_links")
         connection.execute("PRAGMA user_version = 4")
         connection.commit()
 
         create_sighting_tables(connection)
 
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert verify_record_integrity(connection)["ok"] is True
         assert {
             row[0]
@@ -133,7 +140,7 @@ def test_audit_detects_historical_row_tampering_after_trigger_bypass(tmp_path):
         connection.execute("DROP TRIGGER tender_sightings_no_update")
         connection.execute(
             "UPDATE tender_sightings SET title = ? WHERE tender_ref = ?",
-            ("Silently altered title", "TEST/V5/001"),
+            ("Silently altered title", "TEST/V6/001"),
         )
         connection.commit()
 
