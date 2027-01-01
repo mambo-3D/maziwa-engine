@@ -2,7 +2,7 @@
 Maziwa Intelligence Engine
 Read-only Tender Search
 
-Searches immutable V5 tender sightings. Version ordering uses source
+Searches immutable V6 tender sightings. Version ordering uses source
 publication time when known, then source retrieval time, then the tender's
 published date. Database insertion time is never used as publication
 chronology. Ties and missing timestamps are surfaced as uncertain.
@@ -225,9 +225,9 @@ def _search(
 
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version != 5:
+        if version != 6:
             raise RuntimeError(
-                f"Tender search requires V5 storage; found version {version}"
+                f"Tender search requires V6 storage; found version {version}"
             )
 
         # Keep integrity verification and report queries on one SQLite snapshot.
@@ -628,7 +628,7 @@ def search_tenders(
     evidence_root: Path | None = None,
 ) -> list[dict]:
     """
-    Search V5 tender observations and return evidence provenance.
+    Search V6 tender observations and return evidence provenance.
 
     Database insertion time is not used to determine version chronology.
     When observations cannot be ordered reliably, chronology_status explains
