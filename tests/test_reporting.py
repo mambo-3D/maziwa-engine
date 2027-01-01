@@ -317,12 +317,12 @@ def test_search_rejects_invalid_pagination(tmp_path, kwargs):
         search_tenders(database, **kwargs)
 
 
-def test_search_rejects_non_v5_database(tmp_path):
+def test_search_rejects_non_v6_database(tmp_path):
     database = tmp_path / "legacy.db"
     connection = sqlite3.connect(database)
     connection.execute("PRAGMA user_version = 0")
     connection.close()
-    with pytest.raises(RuntimeError, match="requires V5"):
+    with pytest.raises(RuntimeError, match="requires V6"):
         search_tenders(database)
 
 
