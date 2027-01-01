@@ -9,7 +9,7 @@ from maziwa.preservation.audit import audit_evidence
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Verify V5 record fingerprints, the integrity chain, and source evidence bytes."
+        description="Verify V6 record fingerprints, the integrity chain, and source evidence bytes."
     )
     parser.add_argument("--database", type=Path, required=True)
     parser.add_argument("--evidence-root", type=Path, required=True)
