@@ -24,7 +24,7 @@ Use \`preserve_tender_document.py\`:
 \`\`\`bash
 python preserve_tender_document.py \\
   --source data/source-documents/kura-rmlf-tender-notice-2026-2027.pdf \\
-  --database data/maziwa-v5.db \\
+  --database data/maziwa-v6.db \\
   --evidence-root data/evidence \\
   --tender-ref KURA/RMLF/COR/197/2026-2027 \\
   --acquisition-key kura-rmlf-notice-cor197-20261231 \\
