@@ -110,13 +110,13 @@ def test_audit_reports_size_mismatch_even_when_hash_matches(tmp_path):
     )
 
 
-def test_audit_rejects_non_v5_database(tmp_path):
+def test_audit_rejects_non_v6_database(tmp_path):
     database, root, _, _ = _fixture(tmp_path)
     with sqlite3.connect(database) as connection:
         connection.execute("PRAGMA user_version = 3")
 
     import pytest
-    with pytest.raises(RuntimeError, match="requires V5"):
+    with pytest.raises(RuntimeError, match="requires V6"):
         audit_evidence(database, root)
 
 
