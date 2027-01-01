@@ -210,6 +210,7 @@ def test_reader_classifies_road_related_works_and_excludes_incidental_locations(
         ("TEST/ROAD/010", "Grading and graveling of Example Access Road", "Works"),
         ("TEST/BRIDGE/011", "Construction of a bridge over Example River", "Works"),
         ("TEST/SIGNS/012", "Supply of road safety signs", "Works"),
+        ("TEST/ROAD/015", "UPGRADING TO BITUMEN STANDARD OF TETU ROAD", "Works"),
         ("TEST/SCHOOL/013", "Construction of classroom near main road", "Works"),
         ("TEST/GOODS/014", "Construction of access road", "Goods"),
     ]
@@ -235,10 +236,13 @@ def test_reader_classifies_road_related_works_and_excludes_incidental_locations(
         "TEST/ROAD/010",
         "TEST/BRIDGE/011",
         "TEST/SIGNS/012",
+        "TEST/ROAD/015",
     ]
     assert [record["road_work_classification"] for record in records] == [
         "DIRECT_ROAD_WORK",
         "RELATED_INFRASTRUCTURE",
         "POSSIBLE_MATCH",
+        "POSSIBLE_MATCH",
     ]
+    assert records[-1]["opportunity_type"] == "POSSIBLE_ROAD_RELEVANCE"
     assert all(record["road_work_reason"] for record in records)
