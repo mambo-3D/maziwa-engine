@@ -39,6 +39,9 @@ REPORT_COLUMNS = (
     "alert_current_close_at",
     "human_review_required",
     "evidence_integrity_status",
+    "supporting_evidence_count",
+    "supporting_evidence_integrity_status",
+    "supporting_evidence_json",
     "is_latest",
     "latest_status",
     "source_file",
@@ -101,7 +104,17 @@ def write_tender_report(results: list[dict], output: TextIO) -> int:
         integrity_status = (
             result.get("evidence_integrity_status") or "NOT_CHECKED"
         )
+        supporting_integrity_status = (
+            result.get("supporting_evidence_integrity_status") or "NONE"
+        )
         row["evidence_integrity_status"] = integrity_status
+        row["supporting_evidence_count"] = int(
+            result.get("supporting_evidence_count") or 0
+        )
+        row["supporting_evidence_integrity_status"] = supporting_integrity_status
+        row["supporting_evidence_json"] = _spreadsheet_safe(
+            result.get("supporting_evidence_json") or "[]"
+        )
         row["road_work_review_required"] = (
             "yes" if result.get("road_work_review_required") else "no"
         )
@@ -125,6 +138,8 @@ def write_tender_report(results: list[dict], output: TextIO) -> int:
                 or result.get("opportunity_type_review_required")
                 or result.get("geographic_region_review_required")
                 or integrity_status != "VERIFIED"
+                or result.get("human_review_required")
+                or supporting_integrity_status not in {"NONE", "VERIFIED"}
             )
             else "no"
         )
