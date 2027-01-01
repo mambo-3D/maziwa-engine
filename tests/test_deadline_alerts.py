@@ -1,4 +1,4 @@
-"""V5 chronology ordering and persistent deadline-alert review tests."""
+"""V6 chronology ordering and persistent deadline-alert review tests."""
 
 import csv
 import io
@@ -345,6 +345,13 @@ def test_v3_database_upgrades_to_v4_without_losing_evidence(tmp_path):
         for (trigger_name,) in ledger_triggers:
             connection.execute(f'DROP TRIGGER "{trigger_name}"')
         connection.execute("DROP TABLE record_integrity")
+        for trigger_name in (
+            "sighting_evidence_links_no_update",
+            "sighting_evidence_links_no_delete",
+            "sighting_evidence_links_no_replace",
+        ):
+            connection.execute(f'DROP TRIGGER "{trigger_name}"')
+        connection.execute("DROP TABLE sighting_evidence_links")
         connection.execute("DROP TABLE deadline_alert_reviews")
         connection.execute(
             "ALTER TABLE source_acquisitions DROP COLUMN source_published_at_utc"
@@ -354,7 +361,7 @@ def test_v3_database_upgrades_to_v4_without_losing_evidence(tmp_path):
 
         create_sighting_tables(connection)
 
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert connection.execute(
             "SELECT source_sha256 FROM source_files"
         ).fetchall() == before_hashes
@@ -362,7 +369,7 @@ def test_v3_database_upgrades_to_v4_without_losing_evidence(tmp_path):
             "SELECT tender_ref, close_at, source_row FROM tender_sightings"
         ).fetchall() == before_sightings
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert STORAGE_SCHEMA_VERSION == 5
+        assert STORAGE_SCHEMA_VERSION == 6
     finally:
         connection.close()
 
@@ -435,7 +442,7 @@ def test_unresolved_history_with_matching_deadlines_does_not_create_conflict(tmp
 
 
 
-def test_v2_upgrade_reaches_v5_and_baselines_existing_records(tmp_path):
+def test_v2_upgrade_reaches_v6_and_baselines_existing_records(tmp_path):
     database = tmp_path / "maziwa.db"
     _save(
         database,
@@ -448,7 +455,7 @@ def test_v2_upgrade_reaches_v5_and_baselines_existing_records(tmp_path):
     connection = sqlite3.connect(database)
     try:
         # Reconstruct the V2 shape: four evidence tables and their existing
-        # guards, but no V3/V4/V5 additions.
+        # guards, but no V3/V4/V6 additions.
         names = connection.execute(
             "SELECT name FROM sqlite_master WHERE type='trigger'"
         ).fetchall()
@@ -457,6 +464,7 @@ def test_v2_upgrade_reaches_v5_and_baselines_existing_records(tmp_path):
                 name.startswith("record_integrity_")
                 or name.startswith("deadline_alert_reviews_")
                 or name.startswith("legacy_sighting_metadata_")
+                or name.startswith("sighting_evidence_links_")
             ):
                 connection.execute(f'DROP TRIGGER "{name}"')
 
@@ -480,7 +488,7 @@ def test_v2_upgrade_reaches_v5_and_baselines_existing_records(tmp_path):
         connection.close()
 
 
-def test_v3_to_v5_upgrade_rolls_back_if_v5_stage_fails(tmp_path):
+def test_v3_to_v6_upgrade_rolls_back_if_v6_stage_fails(tmp_path):
     database = tmp_path / "maziwa.db"
     _save(
         database,
@@ -506,7 +514,7 @@ def test_v3_to_v5_upgrade_rolls_back_if_v5_stage_fails(tmp_path):
         )
         connection.execute("PRAGMA user_version = 3")
 
-        # This pre-existing conflicting trigger forces V4 -> V5 to fail.
+        # This pre-existing conflicting trigger forces V4 -> V6 to fail.
         connection.execute(
             """
             CREATE TRIGGER record_integrity_no_update
