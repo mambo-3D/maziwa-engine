@@ -501,6 +501,46 @@ def _search(
             query_parameters,
         ).fetchall()
 
+        # Load cross-source supporting documents for the selected tender rows.
+        # These records are distinct from acquisition_sightings: their source
+        # document may differ from the workbook that produced the tender row.
+        supporting_evidence_by_sighting = {}
+        if rows:
+            selected_sighting_ids = [int(row["sighting_id"]) for row in rows]
+            placeholders = ",".join("?" for _ in selected_sighting_ids)
+            supporting_rows = connection.execute(
+                f"""
+                SELECT
+                    link.sighting_id,
+                    link.evidence_link_id,
+                    link.evidence_role,
+                    link.link_basis,
+                    link.link_note,
+                    link.linked_at_utc,
+                    acquisition.acquisition_key,
+                    acquisition.source_file,
+                    acquisition.source_url,
+                    acquisition.source_terms_url,
+                    acquisition.source_retrieved_at_utc,
+                    acquisition.source_published_at_utc,
+                    source.source_sha256,
+                    source.source_size_bytes
+                FROM sighting_evidence_links AS link
+                JOIN source_acquisitions AS acquisition
+                    ON acquisition.acquisition_id = link.acquisition_id
+                JOIN source_files AS source
+                    ON source.source_id = acquisition.source_id
+                WHERE link.sighting_id IN ({placeholders})
+                ORDER BY link.sighting_id, link.evidence_link_id
+                """,
+                selected_sighting_ids,
+            ).fetchall()
+
+            for supporting_row in supporting_rows:
+                supporting_evidence_by_sighting.setdefault(
+                    int(supporting_row["sighting_id"]), []
+                ).append(dict(supporting_row))
+
         latest_reviews = {}
         for review in connection.execute(
             """
@@ -577,7 +617,7 @@ def _search(
                 or result["geographic_region_review_required"]
             )
 
-            # Verify each distinct source object once for this result page.
+            # Verify the original observation source.
             if evidence_root is None:
                 integrity_status = "NOT_CHECKED"
             else:
@@ -594,9 +634,53 @@ def _search(
                 integrity_status = evidence_status_cache[cache_key]
 
             result["evidence_integrity_status"] = integrity_status
+
+            # Verify every independently acquired supporting document.
+            linked_evidence = supporting_evidence_by_sighting.get(
+                int(result["sighting_id"]), []
+            )
+            for supporting_item in linked_evidence:
+                support_cache_key = (
+                    supporting_item["source_sha256"],
+                    supporting_item["source_size_bytes"],
+                )
+                if evidence_root is None:
+                    support_status = "NOT_CHECKED"
+                else:
+                    if support_cache_key not in evidence_status_cache:
+                        evidence_status_cache[support_cache_key] = verify_evidence_object(
+                            evidence_root,
+                            support_cache_key[0],
+                            support_cache_key[1],
+                        )
+                    support_status = evidence_status_cache[support_cache_key]
+                supporting_item["evidence_integrity_status"] = support_status
+
+            if not linked_evidence:
+                supporting_integrity_status = "NONE"
+            elif evidence_root is None:
+                supporting_integrity_status = "NOT_CHECKED"
+            elif all(
+                item["evidence_integrity_status"] == "VERIFIED"
+                for item in linked_evidence
+            ):
+                supporting_integrity_status = "VERIFIED"
+            else:
+                supporting_integrity_status = "ISSUES"
+
+            result["supporting_evidence"] = linked_evidence
+            result["supporting_evidence_count"] = len(linked_evidence)
+            result["supporting_evidence_integrity_status"] = supporting_integrity_status
+            result["supporting_evidence_json"] = json.dumps(
+                linked_evidence,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
             result["human_review_required"] = bool(
                 result["human_review_required"]
                 or integrity_status != "VERIFIED"
+                or supporting_integrity_status not in {"NONE", "VERIFIED"}
             )
 
             basis = result.get("alert_chronology_basis")
