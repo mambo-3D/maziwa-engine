@@ -26,7 +26,7 @@ from maziwa.preservation.record_integrity import (
 
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 6
 
 
 def _hash_file(path: Path) -> tuple[str, int]:
@@ -49,7 +49,7 @@ def audit_evidence(
     checkpoint_path: Path | None = None,
 ) -> dict:
     """
-    Audit registered V5 evidence and database enforcement structures.
+    Audit registered V6 evidence and database enforcement structures.
 
     The database is opened read-only. Evidence objects and an optional detached
     checkpoint are opened only for reading. Valid objects absent from this
@@ -95,7 +95,7 @@ def audit_evidence(
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version != _SCHEMA_VERSION:
             raise RuntimeError(
-                f"Evidence audit requires V5 database; found version {version}."
+                f"Evidence audit requires V6 database; found version {version}."
             )
 
         # Verify required tables, columns, and exact trigger definitions.
@@ -308,7 +308,7 @@ def audit_evidence(
         "record_integrity": record_integrity,
         "detached_checkpoint": checkpoint_result,
         "record_fingerprint_verification": (
-            "verified_against_v5_record_integrity_ledger"
+            "verified_against_v6_record_integrity_ledger"
             if record_integrity.get("ok")
             else "failed"
         ),
