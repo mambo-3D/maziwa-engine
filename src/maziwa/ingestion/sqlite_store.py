@@ -1089,6 +1089,7 @@ def create_sighting_tables(
             for trigger_name, trigger_sql in _storage_trigger_definitions().items():
                 if (
                     trigger_name.startswith("record_integrity_")
+                    or trigger_name.startswith("sighting_evidence_links_")
                     or trigger_name in existing_trigger_names
                 ):
                     continue
