@@ -38,6 +38,18 @@ The database path must point to a V6 database. V5 databases are upgraded transac
 
 The tender reference must match exactly one existing sighting. If it is missing or ambiguous, the operation fails instead of guessing. The original document is preserved before database registration; if the database step fails, the preserved object remains available for a safe retry and may appear as an unregistered-object warning until registered.
 
+## Search and CSV reporting
+
+Tender search results include a `supporting_evidence` list for each observation. Every item contains the evidence role, source filename and URL, SHA-256, byte size, acquisition metadata, link basis and note, and an independent `evidence_integrity_status`.
+
+CSV reports expose three fields:
+
+- `supporting_evidence_count`: number of linked supporting documents.
+- `supporting_evidence_integrity_status`: `NONE`, `NOT_CHECKED`, `VERIFIED` or `ISSUES`.
+- `supporting_evidence_json`: compact JSON array retaining each document's details.
+
+When `--evidence-root` is supplied, each linked document is checked against its recorded SHA-256 and byte size. Missing, corrupt, unreadable or invalid paths are flagged. If supporting evidence is linked but not checked or has an integrity issue, `human_review_required` is set. This verifies stored bytes, not the correctness of OCR or the legal meaning of the document.
+
 ## Interpretation
 
 A linked notice proves that the document is associated with the tender observation; it does not prove that every OCR field is correct, that an addendum was included, or that an opportunity remains open. Extracted text is a derivative artifact and must not be treated as the original source.
