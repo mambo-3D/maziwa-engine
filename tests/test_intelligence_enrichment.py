@@ -147,7 +147,7 @@ def test_extractor_retains_explicit_network_operations_and_preserves_road_label(
 def test_pipeline_and_csv_report_expose_enrichment_and_addendum_flag(tmp_path):
     source = tmp_path / "kura-fixture.xlsx"
     evidence_root = tmp_path / "evidence"
-    database = tmp_path / "maziwa-v5.db"
+    database = tmp_path / "maziwa-v6.db"
     _write_source_workbook(source)
 
     imported = ingest_excel_workbook(
