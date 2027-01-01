@@ -2,7 +2,7 @@
 Maziwa Intelligence Engine
 Deadline Alert Review Log
 
-Human review actions are appended to the V5 database. Review history is never
+Human review actions are appended to the V6 database. Review history is never
 updated or deleted; the most recent action determines the current alert state.
 """
 
@@ -58,9 +58,9 @@ def record_deadline_alert_review(
 
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version != 5:
+        if version != 6:
             raise RuntimeError(
-                f"Deadline review requires V5 storage; found version {version}"
+                f"Deadline review requires V6 storage; found version {version}"
             )
 
         from maziwa.preservation.record_integrity import (
