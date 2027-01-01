@@ -1,6 +1,6 @@
 """
 Maziwa Intelligence Engine
-V5 Historical Record Integrity
+V6 Historical Record Integrity
 
 The integrity ledger fingerprints every durable Maziwa record and links ledger
 entries into a SHA-256 chain. It detects record edits, missing ledger entries,
@@ -187,7 +187,7 @@ def record_integrity_trigger_definitions() -> dict[str, str]:
 
 
 def create_record_integrity_table(connection: sqlite3.Connection) -> None:
-    """Create the V5 ledger table and its append-only enforcement triggers."""
+    """Create the V6 ledger table and its append-only enforcement triggers."""
 
     connection.execute(LEDGER_TABLE_SQL)
 
@@ -384,7 +384,7 @@ def append_missing_record_fingerprints(
     """
     Fingerprint records that do not yet have a ledger entry.
 
-    This is used only during a controlled V4 -> V5 baseline or legacy migration.
+    This is used only during a controlled V4 -> V6 baseline or legacy migration.
     Normal application writes must fingerprint each new row at insertion time.
     """
 
