@@ -471,6 +471,7 @@ def test_v2_upgrade_reaches_v6_and_baselines_existing_records(tmp_path):
         connection.execute("DROP TABLE record_integrity")
         connection.execute("DROP TABLE deadline_alert_reviews")
         connection.execute("DROP TABLE legacy_sighting_metadata")
+        connection.execute("DROP TABLE sighting_evidence_links")
         connection.execute(
             "ALTER TABLE source_acquisitions DROP COLUMN source_published_at_utc"
         )
@@ -479,7 +480,7 @@ def test_v2_upgrade_reaches_v6_and_baselines_existing_records(tmp_path):
 
         create_sighting_tables(connection)
 
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert verify_record_integrity(connection)["ok"] is True
         assert connection.execute(
             "SELECT COUNT(*) FROM tender_sightings"
@@ -509,6 +510,13 @@ def test_v3_to_v6_upgrade_rolls_back_if_v6_stage_fails(tmp_path):
 
         connection.execute("DROP TABLE record_integrity")
         connection.execute("DROP TABLE deadline_alert_reviews")
+        for trigger_name in (
+            "sighting_evidence_links_no_update",
+            "sighting_evidence_links_no_delete",
+            "sighting_evidence_links_no_replace",
+        ):
+            connection.execute(f'DROP TRIGGER "{trigger_name}"')
+        connection.execute("DROP TABLE sighting_evidence_links")
         connection.execute(
             "ALTER TABLE source_acquisitions DROP COLUMN source_published_at_utc"
         )
