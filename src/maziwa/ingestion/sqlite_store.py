@@ -221,7 +221,7 @@ def save_candidates(
 # 4. DATABASE CONFIGURATION
 # =========================================================
 
-STORAGE_SCHEMA_VERSION = 5
+STORAGE_SCHEMA_VERSION = 6
 
 
 def _required_text(value, field_name: str) -> str:
@@ -331,6 +331,41 @@ def _create_deadline_alert_reviews_table(
     )
 
 
+def _create_sighting_evidence_links_table(
+    connection: sqlite3.Connection,
+) -> None:
+    """Create links from a tender observation to separately acquired evidence."""
+
+    connection.execute(
+        """
+        CREATE TABLE sighting_evidence_links (
+            evidence_link_id INTEGER PRIMARY KEY,
+            acquisition_id INTEGER NOT NULL,
+            sighting_id INTEGER NOT NULL,
+            evidence_role TEXT NOT NULL
+                CHECK(evidence_role IN (
+                    'TENDER_NOTICE',
+                    'ADDENDUM',
+                    'BIDDING_DOCUMENT',
+                    'OCR_DERIVATIVE',
+                    'OTHER'
+                )),
+            link_basis TEXT NOT NULL
+                CHECK(length(trim(link_basis)) > 0),
+            link_note TEXT,
+            linked_at_utc TEXT NOT NULL,
+            FOREIGN KEY(acquisition_id)
+                REFERENCES source_acquisitions(acquisition_id)
+                ON DELETE RESTRICT,
+            FOREIGN KEY(sighting_id)
+                REFERENCES tender_sightings(sighting_id)
+                ON DELETE RESTRICT,
+            UNIQUE(acquisition_id, sighting_id, evidence_role)
+        )
+        """
+    )
+
+
 def _storage_trigger_definitions() -> dict[str, str]:
     """
     Return the authoritative SQL definitions for all storage protection triggers.
@@ -339,6 +374,56 @@ def _storage_trigger_definitions() -> dict[str, str]:
     """
 
     definitions = {}
+
+    # -----------------------------------------------------
+    # CROSS-SOURCE TENDER EVIDENCE LINK PROTECTION
+    # -----------------------------------------------------
+
+    definitions["sighting_evidence_links_no_update"] = """
+        CREATE TRIGGER sighting_evidence_links_no_update
+        BEFORE UPDATE ON sighting_evidence_links
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Tender evidence links are append-only'
+            );
+        END
+    """
+
+    definitions["sighting_evidence_links_no_delete"] = """
+        CREATE TRIGGER sighting_evidence_links_no_delete
+        BEFORE DELETE ON sighting_evidence_links
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Tender evidence links are append-only'
+            );
+        END
+    """
+
+    definitions["sighting_evidence_links_no_replace"] = """
+        CREATE TRIGGER sighting_evidence_links_no_replace
+        BEFORE INSERT ON sighting_evidence_links
+        WHEN
+            EXISTS (
+                SELECT 1
+                FROM sighting_evidence_links
+                WHERE evidence_link_id = NEW.evidence_link_id
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM sighting_evidence_links
+                WHERE acquisition_id = NEW.acquisition_id
+                  AND sighting_id = NEW.sighting_id
+                  AND evidence_role = NEW.evidence_role
+            )
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Tender evidence links are append-only'
+            );
+        END
+    """
 
     # -----------------------------------------------------
     # UPDATE AND DELETE PROTECTION FOR THE FIRST FOUR TABLES
@@ -581,7 +666,7 @@ def _storage_trigger_definitions() -> dict[str, str]:
         END
     """
 
-    # V5 adds an append-only ledger for hashes of durable database records.
+    # V6 adds an append-only ledger for hashes of durable database records.
     from maziwa.preservation.record_integrity import (
         record_integrity_trigger_definitions,
     )
@@ -593,7 +678,7 @@ def _storage_trigger_definitions() -> dict[str, str]:
 def _create_storage_triggers(
     connection: sqlite3.Connection,
 ) -> None:
-    """Create all V5 protection triggers from the shared definitions."""
+    """Create all V6 protection triggers from the shared definitions."""
 
     for trigger_sql in _storage_trigger_definitions().values():
         connection.execute(trigger_sql)
@@ -610,7 +695,7 @@ def _normalize_trigger_sql(sql: str) -> str:
 # =========================================================
 
 def _verify_storage_schema(connection: sqlite3.Connection) -> None:
-    """Verify all required V5 tables, columns and triggers."""
+    """Verify all required V6 tables, columns and triggers."""
 
     required_columns = {
         "source_files": {
@@ -665,6 +750,16 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
             "reviewer",
             "review_note",
             "reviewed_at_utc",
+        },
+
+        "sighting_evidence_links": {
+            "evidence_link_id",
+            "acquisition_id",
+            "sighting_id",
+            "evidence_role",
+            "link_basis",
+            "link_note",
+            "linked_at_utc",
         },
 
         "record_integrity": {
@@ -770,7 +865,7 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
 
 
 # =========================================================
-# 7. CREATE OR UPGRADE V5 STORAGE SCHEMA
+# 7. CREATE OR UPGRADE V6 STORAGE SCHEMA
 # =========================================================
 
 def create_sighting_tables(
@@ -779,21 +874,21 @@ def create_sighting_tables(
     _legacy_migration: bool = False,
 ) -> None:
     """
-    Create a fresh V5 database or upgrade an existing V2/V3/V4 database.
+    Create a fresh V6 database or upgrade an existing V2/V3/V4 database.
 
-    V0 -> V5:
+    V0 -> V6:
         Create the evidence model, review log and record-integrity ledger.
 
-    V0 legacy -> V5:
+    V0 legacy -> V6:
         Allowed only through the dedicated legacy migration process.
 
-    V2/V3 -> V5:
-        Apply the existing V4 migration, then establish a V5 record baseline.
+    V2/V3 -> V6:
+        Apply the existing V4 migration, then establish a V6 record baseline.
 
-    V4 -> V5:
+    V4 -> V6:
         Fingerprint every existing durable record and initialize the hash chain.
 
-    V5 -> V5:
+    V6 -> V6:
         Verify the existing structure without modifying it.
 
     All schema changes are protected by a savepoint.
@@ -847,7 +942,7 @@ def create_sighting_tables(
         )
 
     # -----------------------------------------------------
-    # V5: VERIFY WITHOUT MODIFYING
+    # V6: VERIFY WITHOUT MODIFYING
     # -----------------------------------------------------
 
     if current_version == STORAGE_SCHEMA_VERSION:
@@ -855,7 +950,32 @@ def create_sighting_tables(
         return
 
     # -----------------------------------------------------
-    # V4 -> V5: CREATE THE BASELINE RECORD-INTEGRITY CHAIN
+    # V5 -> V6: ADD CROSS-SOURCE TENDER EVIDENCE LINKS
+    # -----------------------------------------------------
+
+    if current_version == 5:
+        connection.execute("SAVEPOINT maziwa_v6_upgrade")
+        try:
+            _create_sighting_evidence_links_table(connection)
+            trigger_definitions = _storage_trigger_definitions()
+            for trigger_name in (
+                "sighting_evidence_links_no_update",
+                "sighting_evidence_links_no_delete",
+                "sighting_evidence_links_no_replace",
+            ):
+                connection.execute(trigger_definitions[trigger_name])
+
+            connection.execute("PRAGMA user_version = 6")
+            _verify_storage_schema(connection)
+            connection.execute("RELEASE SAVEPOINT maziwa_v6_upgrade")
+        except Exception:
+            connection.execute("ROLLBACK TO SAVEPOINT maziwa_v6_upgrade")
+            connection.execute("RELEASE SAVEPOINT maziwa_v6_upgrade")
+            raise
+        return
+
+    # -----------------------------------------------------
+    # V4 -> V6: CREATE THE BASELINE RECORD-INTEGRITY CHAIN
     # -----------------------------------------------------
 
     if current_version == 4:
@@ -878,6 +998,16 @@ def create_sighting_tables(
 
             connection.execute("PRAGMA user_version = 5")
             append_missing_record_fingerprints(connection, origin="BASELINE")
+
+            _create_sighting_evidence_links_table(connection)
+            for trigger_name in (
+                "sighting_evidence_links_no_update",
+                "sighting_evidence_links_no_delete",
+                "sighting_evidence_links_no_replace",
+            ):
+                connection.execute(trigger_definitions[trigger_name])
+
+            connection.execute("PRAGMA user_version = 6")
             _verify_storage_schema(connection)
             connection.execute("RELEASE SAVEPOINT maziwa_v5_upgrade")
         except Exception:
@@ -915,7 +1045,7 @@ def create_sighting_tables(
 
             connection.execute("PRAGMA user_version = 4")
 
-            # Keep the V4 -> V5 upgrade inside this outer savepoint. If the
+            # Keep the V4 -> V6 upgrade inside this outer savepoint. If the
             # second stage fails, the database returns to its original version.
             create_sighting_tables(connection)
             connection.execute("RELEASE SAVEPOINT maziwa_schema_setup")
@@ -948,7 +1078,7 @@ def create_sighting_tables(
             _create_deadline_alert_reviews_table(connection)
 
             # V2 may already contain some of the original storage triggers.
-            # Preserve existing ones; the final V5 schema verifier checks that
+            # Preserve existing ones; the final V6 schema verifier checks that
             # every required name has the exact authoritative SQL definition.
             existing_trigger_names = {
                 row[0]
@@ -966,7 +1096,7 @@ def create_sighting_tables(
 
             connection.execute("PRAGMA user_version = 4")
 
-            # Keep the V4 -> V5 upgrade inside this outer savepoint. If the
+            # Keep the V4 -> V6 upgrade inside this outer savepoint. If the
             # second stage fails, the database returns to its original version.
             create_sighting_tables(connection)
             connection.execute("RELEASE SAVEPOINT maziwa_schema_setup")
@@ -988,7 +1118,7 @@ def create_sighting_tables(
         )
 
     # -----------------------------------------------------
-    # V0 -> V5 FRESH INITIALIZATION
+    # V0 -> V6 FRESH INITIALIZATION
     # -----------------------------------------------------
 
     connection.execute(
@@ -1140,8 +1270,11 @@ def create_sighting_tables(
         # Create the V4 append-only deadline-review history.
         _create_deadline_alert_reviews_table(connection)
 
+        # Store links between independent tender observations and support files.
+        _create_sighting_evidence_links_table(connection)
+
         # -------------------------------------------------
-        # CREATE THE V5 RECORD-INTEGRITY LEDGER
+        # CREATE THE V6 RECORD-INTEGRITY LEDGER
         # -------------------------------------------------
 
         from maziwa.preservation.record_integrity import (
@@ -1151,7 +1284,7 @@ def create_sighting_tables(
         create_record_integrity_table(connection)
 
         # -------------------------------------------------
-        # CREATE ALL V5 PROTECTION TRIGGERS
+        # CREATE ALL V6 PROTECTION TRIGGERS
         # -------------------------------------------------
 
         _create_storage_triggers(connection)
@@ -1160,11 +1293,11 @@ def create_sighting_tables(
         # SET SCHEMA VERSION AND BASELINE EXISTING RECORDS
         # -------------------------------------------------
 
-        connection.execute("PRAGMA user_version = 5")
+        connection.execute("PRAGMA user_version = 6")
         append_missing_record_fingerprints(connection, origin="BASELINE")
 
         # -------------------------------------------------
-        # VERIFY COMPLETE V5 SCHEMA
+        # VERIFY COMPLETE V6 SCHEMA
         # -------------------------------------------------
 
         _verify_storage_schema(connection)
@@ -1190,7 +1323,7 @@ def create_sighting_tables(
         raise
 
 # =========================================================
-# 8. V5 SIGHTING STORAGE
+# 8. V6 SIGHTING STORAGE
 # =========================================================
 
 def save_sightings(
@@ -1658,3 +1791,316 @@ def save_sightings(
         links_inserted,
         sightings_skipped,
     )
+
+
+# =========================================================
+# 9. CROSS-SOURCE SUPPORTING EVIDENCE REGISTRATION
+# =========================================================
+
+def register_sighting_evidence(
+    *,
+    database_path: Path,
+    source_file: str,
+    source_sha256: str,
+    source_size_bytes: int,
+    acquisition_key: str,
+    tender_ref: str,
+    evidence_role: str,
+    link_basis: str,
+    link_note: str | None = None,
+    source_url: str | None = None,
+    source_retrieved_at_utc: str | None = None,
+    source_published_at_utc: str | None = None,
+    source_terms_url: str | None = None,
+) -> dict:
+    """
+    Register an acquired support document and link it to one existing tender sighting.
+
+    Unlike acquisition_sightings, this relationship deliberately permits the
+    evidence document and the tender observation to originate from different
+    source files. The tender reference must resolve to exactly one sighting.
+    """
+
+    source_file = _required_text(source_file, "Source filename")
+    acquisition_key = _required_text(acquisition_key, "Acquisition key")
+    tender_ref = _required_text(tender_ref, "Tender reference")
+    evidence_role = _required_text(evidence_role, "Evidence role").upper()
+    link_basis = _required_text(link_basis, "Evidence link basis")
+    link_note = _optional_text(link_note, "Evidence link note")
+    source_url = _optional_text(source_url, "Source URL")
+    source_retrieved_at_utc = _optional_text(
+        source_retrieved_at_utc, "Source retrieval timestamp"
+    )
+    source_published_at_utc = _optional_text(
+        source_published_at_utc, "Source publication timestamp"
+    )
+    source_terms_url = _optional_text(source_terms_url, "Source terms URL")
+
+    allowed_roles = {
+        "TENDER_NOTICE",
+        "ADDENDUM",
+        "BIDDING_DOCUMENT",
+        "OCR_DERIVATIVE",
+        "OTHER",
+    }
+    if evidence_role not in allowed_roles:
+        raise ValueError(f"Unsupported evidence role: {evidence_role}")
+
+    if not isinstance(source_sha256, str):
+        raise ValueError("SHA-256 fingerprint must be text.")
+    source_sha256 = source_sha256.lower()
+    if (
+        len(source_sha256) != 64
+        or any(character not in "0123456789abcdef" for character in source_sha256)
+    ):
+        raise ValueError("Invalid SHA-256 fingerprint.")
+
+    if (
+        isinstance(source_size_bytes, bool)
+        or not isinstance(source_size_bytes, int)
+        or source_size_bytes < 0
+    ):
+        raise ValueError("Invalid source file size.")
+
+    for field_name, timestamp in (
+        ("Retrieval", source_retrieved_at_utc),
+        ("Publication", source_published_at_utc),
+    ):
+        if timestamp is None:
+            continue
+        try:
+            parsed_timestamp = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise ValueError(f"{field_name} timestamp must use ISO-8601.") from error
+        if parsed_timestamp.tzinfo is None or parsed_timestamp.utcoffset() is None:
+            raise ValueError(f"{field_name} timestamp must include a timezone.")
+
+    connection = connect_database(database_path)
+    source_inserted = 0
+    acquisition_inserted = 0
+    evidence_link_inserted = 0
+    result = {}
+
+    try:
+        create_sighting_tables(connection)
+        connection.execute("BEGIN IMMEDIATE")
+
+        from maziwa.preservation.record_integrity import (
+            append_record_fingerprint,
+            verify_record_integrity,
+        )
+        integrity_state = verify_record_integrity(connection)
+        if not integrity_state["ok"]:
+            raise RuntimeError(
+                "Refusing evidence registration because the existing record-integrity "
+                f"ledger is invalid: {integrity_state}"
+            )
+
+        target_sightings = connection.execute(
+            """
+            SELECT sighting_id, title
+            FROM tender_sightings
+            WHERE tender_ref = ?
+            ORDER BY sighting_id
+            """,
+            (tender_ref,),
+        ).fetchall()
+
+        if not target_sightings:
+            raise ValueError(
+                f"No tender sighting found for reference {tender_ref!r}."
+            )
+        if len(target_sightings) != 1:
+            raise ValueError(
+                f"Found {len(target_sightings)} sightings for {tender_ref!r}; "
+                "refusing an ambiguous evidence link."
+            )
+
+        sighting_id, sighting_title = target_sightings[0]
+
+        existing_source = connection.execute(
+            """
+            SELECT source_id, source_size_bytes
+            FROM source_files
+            WHERE source_sha256 = ?
+            """,
+            (source_sha256,),
+        ).fetchone()
+
+        if existing_source is None:
+            cursor = connection.execute(
+                """
+                INSERT INTO source_files (
+                    source_sha256, source_size_bytes, stored_at_utc
+                )
+                VALUES (?, ?, ?)
+                """,
+                (
+                    source_sha256,
+                    source_size_bytes,
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+            source_id = cursor.lastrowid
+            append_record_fingerprint(connection, "source_files", source_id)
+            source_inserted = 1
+        else:
+            source_id, saved_size = existing_source
+            if saved_size != source_size_bytes:
+                raise ValueError("Conflicting source content size.")
+
+        acquisition = connection.execute(
+            """
+            SELECT
+                acquisition_id,
+                source_id,
+                source_file,
+                source_url,
+                source_retrieved_at_utc,
+                source_published_at_utc,
+                source_terms_url
+            FROM source_acquisitions
+            WHERE acquisition_key = ?
+            """,
+            (acquisition_key,),
+        ).fetchone()
+
+        if acquisition is None:
+            cursor = connection.execute(
+                """
+                INSERT INTO source_acquisitions (
+                    acquisition_key,
+                    source_id,
+                    source_file,
+                    source_url,
+                    source_retrieved_at_utc,
+                    source_published_at_utc,
+                    source_terms_url,
+                    ingested_at_utc
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    acquisition_key,
+                    source_id,
+                    source_file,
+                    source_url,
+                    source_retrieved_at_utc,
+                    source_published_at_utc,
+                    source_terms_url,
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+            acquisition_id = cursor.lastrowid
+            append_record_fingerprint(
+                connection, "source_acquisitions", acquisition_id
+            )
+            acquisition_inserted = 1
+        else:
+            (
+                acquisition_id,
+                saved_source_id,
+                saved_filename,
+                saved_url,
+                saved_retrieved_at,
+                saved_published_at,
+                saved_terms_url,
+            ) = acquisition
+
+            if saved_source_id != source_id or saved_filename != source_file:
+                raise ValueError("Conflicting acquisition metadata: source identity.")
+
+            saved_metadata = (
+                saved_url,
+                saved_retrieved_at,
+                saved_published_at,
+                saved_terms_url,
+            )
+            incoming_metadata = (
+                source_url,
+                source_retrieved_at_utc,
+                source_published_at_utc,
+                source_terms_url,
+            )
+            for field_name, saved_value, incoming_value in zip(
+                (
+                    "source_url",
+                    "source_retrieved_at_utc",
+                    "source_published_at_utc",
+                    "source_terms_url",
+                ),
+                saved_metadata,
+                incoming_metadata,
+                strict=True,
+            ):
+                if incoming_value is not None and incoming_value != saved_value:
+                    raise ValueError(
+                        f"Conflicting acquisition metadata: {field_name}."
+                    )
+
+        existing_link = connection.execute(
+            """
+            SELECT evidence_link_id, link_basis, link_note
+            FROM sighting_evidence_links
+            WHERE acquisition_id = ?
+              AND sighting_id = ?
+              AND evidence_role = ?
+            """,
+            (acquisition_id, sighting_id, evidence_role),
+        ).fetchone()
+
+        if existing_link is None:
+            cursor = connection.execute(
+                """
+                INSERT INTO sighting_evidence_links (
+                    acquisition_id,
+                    sighting_id,
+                    evidence_role,
+                    link_basis,
+                    link_note,
+                    linked_at_utc
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    acquisition_id,
+                    sighting_id,
+                    evidence_role,
+                    link_basis,
+                    link_note,
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+            evidence_link_id = cursor.lastrowid
+            append_record_fingerprint(
+                connection, "sighting_evidence_links", evidence_link_id
+            )
+            evidence_link_inserted = 1
+        else:
+            evidence_link_id, saved_basis, saved_note = existing_link
+            if saved_basis != link_basis or saved_note != link_note:
+                raise ValueError(
+                    "Conflicting evidence-link metadata for this acquisition, "
+                    "tender sighting and role."
+                )
+
+        connection.commit()
+        result = {
+            "source_id": source_id,
+            "source_inserted": source_inserted,
+            "acquisition_id": acquisition_id,
+            "acquisition_inserted": acquisition_inserted,
+            "sighting_id": sighting_id,
+            "tender_ref": tender_ref,
+            "sighting_title": sighting_title,
+            "evidence_link_id": evidence_link_id,
+            "evidence_link_inserted": evidence_link_inserted,
+        }
+
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+    return result
