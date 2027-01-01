@@ -1012,7 +1012,7 @@ def create_sighting_tables(
             connection.execute("RELEASE SAVEPOINT maziwa_v6_from_v4")
         except Exception:
             connection.execute("ROLLBACK TO SAVEPOINT maziwa_v6_from_v4")
-            connection.execute("RELEASE SAVEPOINT maziwa_v5_upgrade")
+            connection.execute("RELEASE SAVEPOINT maziwa_v6_from_v4")
             raise
         return
 
