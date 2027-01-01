@@ -3,7 +3,7 @@ Maziwa Intelligence Engine
 Local Excel Ingestion Pipeline
 
 Purpose:
-    Connect evidence preservation, extraction, and V5 storage
+    Connect evidence preservation, extraction, and V6 storage
     into one repeatable operation for an already-authorized local file.
 
 This module does not download sources or bypass access controls.
@@ -50,7 +50,7 @@ def ingest_excel_workbook(
     Processing order:
         1. Preserve and verify the original bytes.
         2. Extract candidates from the preserved copy, never the original.
-        3. Store source, acquisition, sightings, and provenance in V5.
+        3. Store source, acquisition, sightings, and provenance in V6.
 
     By default, the complete worksheet is scanned. A positive limit can
     be supplied when a caller deliberately wants to cap extraction.
