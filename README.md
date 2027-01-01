@@ -25,10 +25,10 @@ Transform authorized source documents into structured, traceable and verifiable 
 ## Current capabilities
 
 - SHA-256 content-addressed evidence preservation.
-- SQLite V5 append-only evidence, acquisition and tender-sighting storage with historical record fingerprints.
-- Legacy V0-to-V5 migration with transactional rollback, evidence verification and record fingerprinting.
+- SQLite V6 append-only evidence, acquisition and tender-sighting storage with historical record fingerprints.
+- Legacy V0-to-V6 migration with transactional rollback, evidence verification and record fingerprinting.
 - Excel candidate extraction from preserved workbooks.
-- Read-only V5 tender search by text, procuring entity, category and closing date.
+- Read-only V6 tender search by text, procuring entity, category and closing date.
 - Search results include source SHA-256 and acquisition history metadata.
 
 ## Search example
@@ -50,7 +50,7 @@ for tender in results:
     print("Acquisitions:", tender["acquisition_count"])
 ```
 
-Search requires a V5 database and opens it in SQLite read-only mode. When
+Search requires a V6 database and opens it in SQLite read-only mode. When
 `evidence_root` is supplied, each unique evidence object referenced by the
 returned rows is checked against its stored SHA-256 and byte size. Without it,
 results are labelled `NOT_CHECKED` and require human review. The report CLI
@@ -140,9 +140,9 @@ Use disposable databases for migration and integration tests. Never run experime
 - pytest
 - Git
 
-## Local end-to-end V5 ingestion
+## Local end-to-end V6 ingestion
 
-The local ingestion function connects preservation, Excel extraction, and V5 storage:
+The local ingestion function connects preservation, Excel extraction, and V6 storage:
 
 ```python
 from pathlib import Path
@@ -175,7 +175,7 @@ and safe to retry.
 
 ### Command-line import
 
-The root-level `import_tenders.py` command uses the same V5 pipeline. It no longer
+The root-level `import_tenders.py` command uses the same V6 pipeline. It no longer
 writes to the legacy `tender_candidates` table.
 
 ```bash
@@ -190,7 +190,7 @@ The acquisition key is required. Reuse it only when retrying the same acquisitio
 supply a new key for a genuinely new acquisition. The importer scans the full
 worksheet by default. An optional `--limit 25` caps the number of candidates.
 
-The importer can initialize a fresh V5 database or write to an already verified V5 database.
+The importer can initialize a fresh V6 database or write to an already verified V6 database.
 It deliberately refuses to write into a V0 database that still contains the legacy
 `tender_candidates` table. If you have a legacy database, complete the separate
 backup-and-rehearsal migration process first; do not bypass that guard.
@@ -268,7 +268,7 @@ of an official addendum; a human must verify the underlying source documents.
 
 ## Exporting procurement reports
 
-Search results can be exported as CSV without changing the V5 evidence database.
+Search results can be exported as CSV without changing the V6 evidence database.
 The report includes source fingerprints, acquisition counts, the latest closing
 date, the previous observed closing date, evidence-integrity status, and a
 human-review flag for deadline conflicts or evidence that is not verified.
@@ -289,9 +289,9 @@ directory first. Review deadline-change signals against the preserved source
 documents before treating them as confirmed amendments.
 
 
-## V5 historical record integrity
+## V6 historical record integrity
 
-V5 fingerprints every durable record in the evidence model: source files,
+V6 fingerprints every durable record in the evidence model: source files,
 acquisitions, tender sightings, acquisition-to-sighting links, migrated legacy
 metadata and deadline-review events. Each fingerprint is appended to
 `record_integrity`, which forms a SHA-256 chain. The audit recomputes record
@@ -300,12 +300,12 @@ entry hashes.
 
 Integrity origins distinguish how a record entered the ledger:
 
-- `BASELINE`: an existing V4 record fingerprinted during the V4-to-V5 upgrade.
+- `BASELINE`: an existing V4 record fingerprinted during the V4-to-V6 upgrade.
   This detects changes after the baseline; it cannot prove that the record was
   historically untouched before the upgrade.
-- `LIVE`: a record fingerprinted in the same transaction as a normal V5
+- `LIVE`: a record fingerprinted in the same transaction as a normal V6
   application write.
-- `MIGRATED`: a record created by the controlled V0-to-V5 migration.
+- `MIGRATED`: a record created by the controlled V0-to-V6 migration.
 
 Run the read-only audit:
 
@@ -380,3 +380,10 @@ lawfully obtained real-world titles before making completeness claims.
 ## Opportunity and geographic enrichment
 
 Maziwa keeps road-work screening, road-network opportunity type, and KURA reference-based geographic resolution separate. See [Opportunity and geographic enrichment](docs/opportunity-enrichment.md) for supported classifications, limitations, and review requirements.
+
+
+## Cross-source supporting evidence
+
+Schema V6 adds append-only \`sighting_evidence_links\`. This lets a separately acquired tender notice, addendum, bidding document or OCR derivative support an existing tender observation without fabricating a tender sighting from the supporting file.
+
+See [Cross-source tender evidence links](docs/cross-source-evidence.md). The \`preserve_tender_document.py\` command preserves the original bytes, registers the acquisition and links it to exactly one existing tender reference. Ambiguous or missing tender references fail closed.
