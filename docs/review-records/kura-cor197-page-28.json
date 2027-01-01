@@ -1,0 +1,81 @@
+{
+  "record_type": "tender_page_review",
+  "schema_version": 1,
+  "tender_ref": "KURA/RMLF/COR/197/2026-2027",
+  "review_status": "AI_ASSISTED_VISUAL_REVIEW_COMPLETE",
+  "approval_status": "PENDING_HUMAN_APPROVAL",
+  "review_date": "2027-01-01",
+  "review_method": "Visual inspection of the uploaded page 28 scan, compared with the supplied Tesseract OCR text.",
+  "source_document": {
+    "filename": "kura-rmlf-tender-notice-2026-2027.pdf",
+    "source_url": "https://tenders.go.ke/storage/Documents/1796791194401-tender-notice.pdf",
+    "sha256": "767571db1592bd0ebdc30b44054eeb2369212fcbf2be758b3583a0bf5b8b5ea1",
+    "page_number": 28
+  },
+  "ocr_derivative": {
+    "filename": "kura-page-28.txt",
+    "sha256": "f70f3724089d93576ce1d4c12090c1c97a328b3f56f69393321af0373ccf60e4",
+    "engine": "Tesseract",
+    "page_render_dpi": 300,
+    "page_segmentation_mode": 6,
+    "treatment": "Preserve the OCR file unchanged. Corrections belong in this separate review record."
+  },
+  "reviewed_entry": {
+    "table_row_number": "174",
+    "tender_ref": {
+      "value": "KURA/RMLF/COR/197/2026-2027",
+      "source_status": "CONFIRMED_FROM_SCAN",
+      "ocr_status": "MATCH_AFTER_LINE_BREAK_NORMALIZATION"
+    },
+    "tender_description": {
+      "value": "Package 35 Corridor Protection & Axel Load Control",
+      "source_status": "CONFIRMED_FROM_SCAN",
+      "ocr_status": "MATCH",
+      "note": "The scan spells the word 'Axel'. Preserve that source spelling; do not silently change it to 'Axle'."
+    },
+    "length_of_road_km": {
+      "value": "-",
+      "source_status": "CONFIRMED_FROM_SCAN",
+      "ocr_status": "OMITTED_OR_NOT_RECOGNIZED"
+    },
+    "estimated_cost_kshs": {
+      "value": "42,323,604.56",
+      "source_status": "CONFIRMED_FROM_SCAN",
+      "ocr_status": "MATCH"
+    },
+    "nca_registration_category": {
+      "value": "5 or 6",
+      "source_status": "CONFIRMED_FROM_SCAN",
+      "ocr_observed": "Sor",
+      "ocr_status": "CORRECTED_FROM_SCAN"
+    },
+    "eligibility": {
+      "value": "All",
+      "source_status": "CONFIRMED_FROM_SCAN",
+      "ocr_status": "MATCH"
+    },
+    "mandatory_site_visit": {
+      "date": "2026-12-14",
+      "time_local_as_printed": "10:00 a.m.",
+      "venue": "KURA Regional Office, Mombasa, Public Works Building, Shimanzi Road",
+      "source_status": "CONFIRMED_FROM_SCAN",
+      "ocr_status": "MATCH_AFTER_LINE_BREAK_NORMALIZATION"
+    }
+  },
+  "scope_boundaries": {
+    "tender_closing_date": {
+      "value": null,
+      "status": "NOT_STATED_ON_PAGE_28",
+      "note": "Do not confuse the mandatory site-visit date with the tender closing date. Obtain the closing date from the relevant tender document or another identified source."
+    },
+    "addendum_contents": {
+      "status": "NOT_ESTABLISHED_BY_THIS_PAGE",
+      "note": "A workbook addendum flag is not evidence of an addendum's contents."
+    },
+    "eligibility_assessment": {
+      "status": "NOT_COMPLETED",
+      "note": "The page lists eligibility as 'All' and NCA category as '5 or 6'. This review does not establish whether a particular bidder qualifies or whether all other mandatory conditions are met."
+    }
+  },
+  "reviewer_note": "The scan supports the transcription above. This is an AI-assisted visual review, not an official KURA clarification or a human-approved procurement decision. Human approval remains pending."
+}

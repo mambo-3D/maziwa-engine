@@ -387,3 +387,9 @@ Maziwa keeps road-work screening, road-network opportunity type, and KURA refere
 Schema V6 adds append-only \`sighting_evidence_links\`. This lets a separately acquired tender notice, addendum, bidding document or OCR derivative support an existing tender observation without fabricating a tender sighting from the supporting file.
 
 See [Cross-source tender evidence links](docs/cross-source-evidence.md). The \`preserve_tender_document.py\` command preserves the original bytes, registers the acquisition and links it to exactly one existing tender reference. Ambiguous or missing tender references fail closed.
+
+## Source-checked transcription records
+
+When OCR needs correction, keep the original OCR derivative unchanged and record corrected values in a separate review sidecar. See [Tender page review records](docs/review-records/README.md) and the [KURA COR/197 page 28 example](docs/review-records/kura-cor197-page-28.json).
+
+The example is AI-assisted and awaits human approval. These review sidecars are documentation artifacts; V6 does not yet persist them as first-class review records or expose them in tender CSV reports.
