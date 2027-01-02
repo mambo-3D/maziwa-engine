@@ -4,38 +4,137 @@ Private research and development project for business event intelligence.
 
 ## Purpose
 
-Transform authorized source documents into structured,
-traceable and verifiable business intelligence.
+Transform authorized source documents into structured, traceable and verifiable business intelligence.
 
 ## Core pipeline
 
-1. Ingestion
+1. Authorized source acquisition
 2. Evidence preservation
 3. Extraction
-4. Verification
-5. Reporting
+4. Verification and provenance
+5. Search and reporting
 
-## Core principle
+## Core principles
 
-Preserve original evidence before processing it.
+- Preserve original evidence before processing it.
+- Extracted information never overwrites original evidence.
+- Treat each tender appearance as a historical observation.
+- Keep source fingerprints and acquisition provenance attached to results.
+- Do not represent inferred historical acquisition groups as proven facts.
 
-Extracted information must never overwrite original evidence.
+## Current capabilities
 
-## Development status
+- SHA-256 content-addressed evidence preservation.
+- SQLite V3 append-only evidence, acquisition and tender-sighting storage.
+- Legacy V0-to-V3 migration with transactional rollback and evidence verification.
+- Excel candidate extraction from preserved workbooks.
+- Read-only V3 tender search by text, procuring entity, category and closing date.
+- Search results include source SHA-256 and acquisition history metadata.
 
-Early prototype using fictional demonstration documents.
+## Search example
+
+```python
+from pathlib import Path
+from maziwa.reporting.search import search_tenders
+
+results = search_tenders(
+    Path("data/maziwa.db"),
+    query="road rehabilitation",
+    procurement_category="Works",
+    limit=25,
+)
+
+for tender in results:
+    print(tender["tender_ref"], tender["title"])
+    print("Evidence SHA-256:", tender["source_sha256"])
+    print("Acquisitions:", tender["acquisition_count"])
+```
+
+Search requires a V3 database and opens it in SQLite read-only mode.
+
+## Development and validation
+
+Install development dependencies:
+
+```bash
+python -m pip install -e ".[dev]"
+pytest -q
+```
+
+Use disposable databases for migration and integration tests. Never run experimental migrations against the production database without a verified backup and a separate rehearsal.
 
 ## Data boundaries
 
 - Never commit customer records.
 - Never commit confidential source documents.
 - Never commit credentials or API keys.
+- Use only sources you are authorized to access.
 - Preserve original evidence separately from extracted data.
 - Verify evidence integrity using SHA-256.
 
 ## Technology
 
-- Python
+- Python 3.11+
 - SQLite
+- openpyxl
+- pytest
 - Git
-- SHA-256
+
+
+## Local end-to-end ingestion
+
+The local ingestion function connects preservation, Excel extraction, and V3 storage:
+
+```python
+from pathlib import Path
+from maziwa.pipeline import ingest_excel_workbook
+
+result = ingest_excel_workbook(
+    Path("authorized-source.xlsx"),
+    evidence_root=Path("data/evidence"),
+    database_path=Path("data/maziwa.db"),
+    acquisition_key="agency-feed-2026-12-26-run-001",
+    source_url="https://agency.example/source.xlsx",
+    source_retrieved_at_utc="2026-12-26T08:00:00+00:00",
+    source_terms_url="https://agency.example/terms",
+)
+
+print("SHA-256:", result.evidence.sha256)
+print("Candidates:", result.candidates_found)
+print("New sightings:", result.sightings_inserted)
+```
+
+This function processes an already-authorized local file; it does not download data.
+The evidence copy is verified before extraction, and extraction reads that preserved
+copy rather than the original. Use the same acquisition key only for a retry of the
+same event. Use a new key for a genuinely new acquisition, even if the bytes are
+identical. A failed extraction or database write can leave a verified evidence
+object behind; that is intentional and safe to retry.
+
+The example paths above are illustrative. Use a disposable database while testing.
+
+
+## Disposable legacy migration rehearsal
+
+Before migrating any real legacy database, rehearse against a SQLite-consistent
+backup. The rehearsal command creates a new copy, migrates only that copy, checks
+the migrated counts and integrity, verifies that a second migration is rejected,
+and confirms the original database still has its V0 schema and legacy rows.
+
+Example:
+
+```bash
+python scripts/rehearse_legacy_migration.py \
+  --database data/maziwa.db \
+  --evidence-root data/evidence \
+  --work-dir data/rehearsals
+```
+
+The command refuses to overwrite an existing rehearsal copy. Choose a work
+directory with enough free disk space. Keep the original database and evidence
+directory backed up independently. Do not run the migration function directly
+against a production database.
+
+The rehearsal copy is retained for inspection at the path printed in the JSON
+summary. Review its migrated counts, foreign-key/integrity results, source
+fingerprints, and legacy review metadata before considering a release.

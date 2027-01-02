@@ -1,10 +1,11 @@
+
 """
 Maziwa Intelligence Engine
 SQLite Storage Module
 
 Purpose:
     Store original source files, acquisition history,
-    and extracted tender observations.
+    extracted tender observations, and legacy metadata.
 
 Storage architecture:
 
@@ -20,23 +21,22 @@ Storage architecture:
     4. acquisition_sightings
        Links acquisitions to the sightings they produced.
 
-Important principles:
+    5. legacy_sighting_metadata
+       Preserves metadata from the original legacy database.
 
+Important principles:
     - Never silently discard an amended tender.
     - Never overwrite historical observations.
     - Repeated acquisitions must be idempotent.
     - Preserve the original source fingerprint.
     - Enable SQLite foreign-key protection.
     - Roll back incomplete imports.
+    - Preserve legacy metadata separately.
 """
 
-# Import SQLite, which comes with Python.
 import sqlite3
 
-# Import date and time tools.
 from datetime import date, datetime, timezone
-
-# Import Path for filesystem handling.
 from pathlib import Path
 
 
@@ -45,32 +45,19 @@ from pathlib import Path
 # =========================================================
 
 def connect_database(database_path: Path) -> sqlite3.Connection:
-    """
-    Open a Maziwa database connection.
+    """Open a configured Maziwa database connection."""
 
-    Every connection must enable foreign keys and
-    recursive triggers.
-    """
-
-    # Convert the supplied path into a Path object.
     database_path = Path(database_path)
-
-    # Create the parent directory if necessary.
     database_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Open the SQLite database.
     connection = sqlite3.connect(
         database_path,
         timeout=30,
     )
 
-    # Enable foreign-key enforcement for this connection.
     connection.execute("PRAGMA foreign_keys = ON")
-
-    # Ensure delete triggers also run during REPLACE operations.
     connection.execute("PRAGMA recursive_triggers = ON")
 
-    # Return the configured database connection.
     return connection
 
 
@@ -79,23 +66,17 @@ def connect_database(database_path: Path) -> sqlite3.Connection:
 # =========================================================
 
 def convert_value(value):
-    """
-    Convert Excel values into SQLite-compatible values.
-    """
+    """Convert Excel values into SQLite-compatible values."""
 
-    # Convert datetime objects into ISO-formatted text.
     if isinstance(value, datetime):
         return value.isoformat(sep=" ")
 
-    # Convert date objects into ISO-formatted text.
     if isinstance(value, date):
         return value.isoformat()
 
-    # Convert booleans into SQLite-compatible integers.
     if isinstance(value, bool):
         return int(value)
 
-    # Return other values unchanged.
     return value
 
 
@@ -110,33 +91,23 @@ def save_candidates(
     source_sha256: str,
 ) -> tuple[int, int]:
     """
-    LEGACY STORAGE FUNCTION.
+    Legacy storage function.
 
-    Temporarily retained for compatibility with the original
+    Retained temporarily for compatibility with the original
     import_tenders.py pipeline.
 
-    Do not use this function for the new V2 storage system.
-
-    Returns:
-        inserted: New tender records.
-        skipped: Existing tender references.
+    Do not use this for the new V3 storage system.
     """
 
-    # Convert the database path.
     database_path = Path(database_path)
-
-    # Create the database directory if necessary.
     database_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Use the standard Maziwa database connection.
     connection = connect_database(database_path)
 
-    # Initialize counters.
     inserted = 0
     skipped = 0
 
     try:
-        # Create the legacy table if it does not exist.
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS tender_candidates (
@@ -158,16 +129,12 @@ def save_candidates(
             """
         )
 
-        # Record the current ingestion time.
         ingested_at = datetime.now(timezone.utc).isoformat()
 
-        # Begin the import transaction.
         connection.execute("BEGIN IMMEDIATE")
 
-        # Process every extracted tender.
         for record in records:
 
-            # Read and validate the tender reference.
             tender_ref = record.get("tender_ref")
 
             if tender_ref is None or not str(tender_ref).strip():
@@ -175,7 +142,6 @@ def save_candidates(
                     "A tender is missing its reference."
                 )
 
-            # Prepare the database values.
             values = (
                 str(tender_ref).strip(),
                 convert_value(record.get("title")),
@@ -193,7 +159,6 @@ def save_candidates(
                 "unreviewed",
             )
 
-            # Insert without overwriting an existing tender.
             cursor = connection.execute(
                 """
                 INSERT INTO tender_candidates (
@@ -218,43 +183,32 @@ def save_candidates(
                 values,
             )
 
-            # Count the result.
             if cursor.rowcount == 1:
                 inserted += 1
             else:
                 skipped += 1
 
-        # Commit the complete import.
         connection.commit()
 
     except Exception:
-        # Undo incomplete database changes.
         connection.rollback()
-
-        # Pass the error to the caller.
         raise
 
     finally:
-        # Always close the connection.
         connection.close()
 
     return inserted, skipped
 
 
 # =========================================================
-# 4. V2 DATABASE CONFIGURATION
+# 4. DATABASE CONFIGURATION
 # =========================================================
 
-# Current version of the new database structure.
-STORAGE_SCHEMA_VERSION = 2
+STORAGE_SCHEMA_VERSION = 3
 
 
 def _required_text(value, field_name: str) -> str:
-    """
-    Validate mandatory text.
-
-    Reject None, numbers, empty strings and whitespace.
-    """
+    """Validate mandatory text."""
 
     if not isinstance(value, str):
         raise ValueError(f"{field_name} must be text.")
@@ -268,14 +222,7 @@ def _required_text(value, field_name: str) -> str:
 
 
 def _optional_text(value, field_name: str) -> str | None:
-    """
-    Normalize optional text.
-
-    None, empty strings and whitespace-only strings
-    become SQL NULL.
-
-    Other values must be strings.
-    """
+    """Normalize optional text. Empty values become SQL NULL."""
 
     if value is None:
         return None
@@ -289,9 +236,7 @@ def _optional_text(value, field_name: str) -> str | None:
 
 
 def _database_text(value) -> str | None:
-    """
-    Convert an extracted value into clean database text.
-    """
+    """Convert an extracted value into clean database text."""
 
     if value is None:
         return None
@@ -306,17 +251,270 @@ def _database_text(value) -> str | None:
 
 
 # =========================================================
-# 5. DATABASE SCHEMA VERIFICATION
+# 5. V3 LEGACY METADATA TABLE
+# =========================================================
+
+def _create_legacy_metadata_table(
+    connection: sqlite3.Connection,
+) -> None:
+    """Create the fifth table for preserving legacy metadata."""
+
+    connection.execute(
+        """
+        CREATE TABLE legacy_sighting_metadata (
+
+            sighting_id INTEGER PRIMARY KEY,
+
+            legacy_table TEXT NOT NULL
+                CHECK(length(trim(legacy_table)) > 0),
+
+            legacy_review_status TEXT NOT NULL
+                CHECK(length(trim(legacy_review_status)) > 0),
+
+            migrated_at_utc TEXT NOT NULL,
+
+            FOREIGN KEY(sighting_id)
+                REFERENCES tender_sightings(sighting_id)
+                ON DELETE RESTRICT
+        )
+        """
+    )
+
+
+
+def _storage_trigger_definitions() -> dict[str, str]:
+    """
+    Return the authoritative SQL definitions for all V3 triggers.
+
+    These definitions are shared by schema creation and verification.
+    """
+
+    definitions = {}
+
+    # -----------------------------------------------------
+    # UPDATE AND DELETE PROTECTION FOR THE FIRST FOUR TABLES
+    # -----------------------------------------------------
+
+    protected_tables = (
+        "source_files",
+        "source_acquisitions",
+        "tender_sightings",
+        "acquisition_sightings",
+    )
+
+    for table_name in protected_tables:
+
+        definitions[f"{table_name}_no_update"] = f"""
+            CREATE TRIGGER {table_name}_no_update
+            BEFORE UPDATE ON {table_name}
+            BEGIN
+                SELECT RAISE(
+                    ABORT,
+                    'Historical records cannot be updated'
+                );
+            END
+        """
+
+        definitions[f"{table_name}_no_delete"] = f"""
+            CREATE TRIGGER {table_name}_no_delete
+            BEFORE DELETE ON {table_name}
+            BEGIN
+                SELECT RAISE(
+                    ABORT,
+                    'Historical records cannot be deleted'
+                );
+            END
+        """
+
+    # -----------------------------------------------------
+    # SOURCE FILE DUPLICATE-REPLACEMENT PROTECTION
+    # -----------------------------------------------------
+
+    definitions["source_files_no_replace"] = """
+        CREATE TRIGGER source_files_no_replace
+        BEFORE INSERT ON source_files
+        WHEN
+            EXISTS (
+                SELECT 1
+                FROM source_files
+                WHERE source_id = NEW.source_id
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM source_files
+                WHERE source_sha256 = NEW.source_sha256
+            )
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Source files are append-only'
+            );
+        END
+    """
+
+    # -----------------------------------------------------
+    # ACQUISITION DUPLICATE-REPLACEMENT PROTECTION
+    # -----------------------------------------------------
+
+    definitions["source_acquisitions_no_replace"] = """
+        CREATE TRIGGER source_acquisitions_no_replace
+        BEFORE INSERT ON source_acquisitions
+        WHEN
+            EXISTS (
+                SELECT 1
+                FROM source_acquisitions
+                WHERE acquisition_id = NEW.acquisition_id
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM source_acquisitions
+                WHERE acquisition_key = NEW.acquisition_key
+            )
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Source acquisitions are append-only'
+            );
+        END
+    """
+
+    # -----------------------------------------------------
+    # SIGHTING DUPLICATE-REPLACEMENT PROTECTION
+    # -----------------------------------------------------
+
+    definitions["tender_sightings_no_replace"] = """
+        CREATE TRIGGER tender_sightings_no_replace
+        BEFORE INSERT ON tender_sightings
+        WHEN
+            EXISTS (
+                SELECT 1
+                FROM tender_sightings
+                WHERE sighting_id = NEW.sighting_id
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM tender_sightings
+                WHERE source_id = NEW.source_id
+                  AND source_row = NEW.source_row
+            )
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Tender sightings are append-only'
+            );
+        END
+    """
+
+    # -----------------------------------------------------
+    # ACQUISITION-LINK DUPLICATE-REPLACEMENT PROTECTION
+    # -----------------------------------------------------
+
+    definitions["acquisition_sightings_no_replace"] = """
+        CREATE TRIGGER acquisition_sightings_no_replace
+        BEFORE INSERT ON acquisition_sightings
+        WHEN EXISTS (
+            SELECT 1
+            FROM acquisition_sightings
+            WHERE acquisition_id = NEW.acquisition_id
+              AND sighting_id = NEW.sighting_id
+        )
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Acquisition relationships are append-only'
+            );
+        END
+    """
+
+    # -----------------------------------------------------
+    # ACQUISITION AND SIGHTING SOURCE-MATCH PROTECTION
+    # -----------------------------------------------------
+
+    definitions["acquisition_sightings_source_match"] = """
+        CREATE TRIGGER acquisition_sightings_source_match
+        BEFORE INSERT ON acquisition_sightings
+        WHEN NOT EXISTS (
+            SELECT 1
+            FROM source_acquisitions AS acquisition
+            JOIN tender_sightings AS sighting
+              ON acquisition.source_id = sighting.source_id
+            WHERE acquisition.acquisition_id = NEW.acquisition_id
+              AND sighting.sighting_id = NEW.sighting_id
+        )
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Acquisition and sighting must reference the same source'
+            );
+        END
+    """
+
+    # -----------------------------------------------------
+    # LEGACY METADATA UPDATE AND DELETE PROTECTION
+    # -----------------------------------------------------
+
+    for action in ("UPDATE", "DELETE"):
+
+        trigger_name = (
+            f"legacy_sighting_metadata_no_{action.lower()}"
+        )
+
+        definitions[trigger_name] = f"""
+            CREATE TRIGGER {trigger_name}
+            BEFORE {action} ON legacy_sighting_metadata
+            BEGIN
+                SELECT RAISE(
+                    ABORT,
+                    'Legacy metadata is append-only'
+                );
+            END
+        """
+
+    # -----------------------------------------------------
+    # LEGACY METADATA DUPLICATE-REPLACEMENT PROTECTION
+    # -----------------------------------------------------
+
+    definitions["legacy_sighting_metadata_no_replace"] = """
+        CREATE TRIGGER legacy_sighting_metadata_no_replace
+        BEFORE INSERT ON legacy_sighting_metadata
+        WHEN EXISTS (
+            SELECT 1
+            FROM legacy_sighting_metadata
+            WHERE sighting_id = NEW.sighting_id
+        )
+        BEGIN
+            SELECT RAISE(
+                ABORT,
+                'Legacy metadata is append-only'
+            );
+        END
+    """
+
+    return definitions
+
+
+def _create_storage_triggers(
+    connection: sqlite3.Connection,
+) -> None:
+    """Create all V3 protection triggers from the shared definitions."""
+
+    for trigger_sql in _storage_trigger_definitions().values():
+        connection.execute(trigger_sql)
+
+
+def _normalize_trigger_sql(sql: str) -> str:
+    """Normalize whitespace for reliable SQL-definition comparison."""
+
+    return " ".join(sql.strip().rstrip(";").split())
+
+
+# =========================================================
+# 6. DATABASE SCHEMA VERIFICATION
 # =========================================================
 
 def _verify_storage_schema(connection: sqlite3.Connection) -> None:
-    """
-    Check the expected V2 table columns and protection triggers.
+    """Verify all required V3 tables, columns and triggers."""
 
-    Do not silently accept an incomplete V2 database.
-    """
-
-    # Define the columns required in each table.
     required_columns = {
         "source_files": {
             "source_id",
@@ -354,9 +552,15 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
             "acquisition_id",
             "sighting_id",
         },
+
+        "legacy_sighting_metadata": {
+            "sighting_id",
+            "legacy_table",
+            "legacy_review_status",
+            "migrated_at_utc",
+        },
     }
 
-    # Discover the actual tables in the database.
     actual_tables = {
         row[0]
         for row in connection.execute(
@@ -368,7 +572,6 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
         ).fetchall()
     }
 
-    # Check each table and its columns.
     for table_name, expected_columns in required_columns.items():
 
         if table_name not in actual_tables:
@@ -376,7 +579,6 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
                 f"Storage schema is missing table: {table_name}"
             )
 
-        # Inspect the actual table structure.
         actual_columns = {
             row[1]
             for row in connection.execute(
@@ -384,7 +586,6 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
             ).fetchall()
         }
 
-        # Find missing columns.
         missing = expected_columns - actual_columns
 
         if missing:
@@ -393,74 +594,201 @@ def _verify_storage_schema(connection: sqlite3.Connection) -> None:
                 f"{sorted(missing)}"
             )
 
-    # Define all expected protection triggers.
-    expected_triggers = {
-        f"{table}_{action}"
-        for table in required_columns
-        for action in ("no_update", "no_delete", "no_replace")
-    }
+    # -----------------------------------------------------
+    # VERIFY ACTUAL TRIGGER DEFINITIONS
+    # -----------------------------------------------------
 
-    # Also require the relationship validation trigger.
-    expected_triggers.add("acquisition_sightings_source_match")
+    # Retrieve the authoritative expected trigger SQL.
+    expected_trigger_sql = _storage_trigger_definitions()
 
-    # Read the existing database triggers.
-    actual_triggers = {
-        row[0]
+    # Read both trigger names and their stored SQL definitions.
+    actual_trigger_sql = {
+        row[0]: row[1]
         for row in connection.execute(
             """
-            SELECT name
+            SELECT name, sql
             FROM sqlite_master
             WHERE type = 'trigger'
             """
         ).fetchall()
     }
 
-    # Find missing protection triggers.
-    missing_triggers = expected_triggers - actual_triggers
+    # Every required trigger must exist.
+    missing_triggers = (
+        set(expected_trigger_sql) - set(actual_trigger_sql)
+    )
 
     if missing_triggers:
         raise RuntimeError(
-            f"Storage schema is missing triggers: "
+            "Storage schema is missing triggers: "
             f"{sorted(missing_triggers)}"
         )
 
+    # Unexpected triggers are also rejected.
+    unexpected_triggers = (
+        set(actual_trigger_sql) - set(expected_trigger_sql)
+    )
+
+    if unexpected_triggers:
+        raise RuntimeError(
+            "Storage schema contains unexpected triggers: "
+            f"{sorted(unexpected_triggers)}"
+        )
+
+    # Each existing trigger must have the exact expected definition.
+    for trigger_name, expected_sql in expected_trigger_sql.items():
+
+        actual_sql = actual_trigger_sql[trigger_name]
+
+        if (
+            actual_sql is None
+            or _normalize_trigger_sql(actual_sql)
+            != _normalize_trigger_sql(expected_sql)
+        ):
+            raise RuntimeError(
+                f"Invalid trigger definition: {trigger_name}"
+            )
+
+
 
 # =========================================================
-# 6. CREATE THE FOUR V2 TABLES
+# 7. CREATE OR UPGRADE STORAGE SCHEMA
 # =========================================================
 
-def create_sighting_tables(connection: sqlite3.Connection) -> None:
+def create_sighting_tables(
+    connection: sqlite3.Connection,
+    *,
+    _legacy_migration: bool = False,
+) -> None:
     """
-    Create or verify the V2 storage structure.
+    Create a fresh V3 database or upgrade an existing V2 database.
 
-    Schema creation and versioning are atomic.
+    V0 -> V3:
+        Create all five tables and all V3 protection triggers.
 
-    Existing legacy records are not migrated or deleted here.
+    V0 legacy -> V3:
+        Allowed only through the dedicated legacy migration process.
+
+    V2 -> V3:
+        Add the fifth table and install all V3 protection triggers.
+
+    V3 -> V3:
+        Verify the existing structure without modifying it.
+
+    All schema changes are protected by a savepoint.
     """
 
-    # Read the current database version.
     current_version = connection.execute(
         "PRAGMA user_version"
     ).fetchone()[0]
 
-    # Never allow older code to modify a newer database.
+    # -----------------------------------------------------
+    # VERSION SAFETY
+    # -----------------------------------------------------
+
     if current_version > STORAGE_SCHEMA_VERSION:
         raise RuntimeError(
             "Database schema is newer than this application."
         )
 
-    # If the database already claims V2, verify it.
+    # -----------------------------------------------------
+    # LEGACY DATABASE SAFETY GUARD
+    # -----------------------------------------------------
+
+    legacy_table_exists = connection.execute(
+        """
+        SELECT 1
+        FROM sqlite_master
+        WHERE type = 'table'
+          AND name = 'tender_candidates'
+        """
+    ).fetchone() is not None
+
+    if (
+        legacy_table_exists
+        and not _legacy_migration
+        and current_version != STORAGE_SCHEMA_VERSION
+    ):
+        raise RuntimeError(
+            "Legacy database detected. "
+            "Use the dedicated legacy migration process."
+        )
+
+    if _legacy_migration and not legacy_table_exists:
+        raise RuntimeError(
+            "Legacy migration requested, but "
+            "tender_candidates does not exist."
+        )
+
+    if _legacy_migration and current_version != 0:
+        raise RuntimeError(
+            "Legacy migration requires a V0 database."
+        )
+
+    # -----------------------------------------------------
+    # V3: VERIFY WITHOUT MODIFYING
+    # -----------------------------------------------------
+
     if current_version == STORAGE_SCHEMA_VERSION:
         _verify_storage_schema(connection)
         return
 
-    # We currently support initialization from version 0 only.
+    # -----------------------------------------------------
+    # V2 -> V3 UPGRADE
+    # -----------------------------------------------------
+
+    if current_version == 2:
+
+        connection.execute(
+            "SAVEPOINT maziwa_schema_setup"
+        )
+
+        try:
+            # V2 already contains the first four tables.
+            # Create only the fifth table.
+            _create_legacy_metadata_table(connection)
+
+            # Install every V3 protection trigger exactly once.
+            _create_storage_triggers(connection)
+
+            # Update the version inside the savepoint.
+            connection.execute(
+                "PRAGMA user_version = 3"
+            )
+
+            # Verify before releasing the savepoint.
+            _verify_storage_schema(connection)
+
+            connection.execute(
+                "RELEASE SAVEPOINT maziwa_schema_setup"
+            )
+
+        except Exception:
+            connection.execute(
+                "ROLLBACK TO SAVEPOINT maziwa_schema_setup"
+            )
+
+            connection.execute(
+                "RELEASE SAVEPOINT maziwa_schema_setup"
+            )
+
+            raise
+
+        return
+
+    # -----------------------------------------------------
+    # UNSUPPORTED OLDER VERSIONS
+    # -----------------------------------------------------
+
     if current_version != 0:
         raise RuntimeError(
             f"Unsupported database schema version: {current_version}"
         )
 
-    # Start an atomic schema operation.
+    # -----------------------------------------------------
+    # V0 -> V3 FRESH INITIALIZATION
+    # -----------------------------------------------------
+
     connection.execute(
         "SAVEPOINT maziwa_schema_setup"
     )
@@ -598,220 +926,45 @@ def create_sighting_tables(connection: sqlite3.Connection) -> None:
         )
 
         # -------------------------------------------------
-        # IMMUTABILITY TRIGGERS
+        # TABLE 5: LEGACY SIGHTING METADATA
         # -------------------------------------------------
 
-        # These tables contain historical evidence.
-        protected_tables = (
-            "source_files",
-            "source_acquisitions",
-            "tender_sightings",
-            "acquisition_sightings",
-        )
-
-        for table_name in protected_tables:
-
-            # Prevent UPDATE operations.
-            connection.execute(
-                f"""
-                CREATE TRIGGER {table_name}_no_update
-
-                BEFORE UPDATE ON {table_name}
-
-                BEGIN
-                    SELECT RAISE(
-                        ABORT,
-                        'Historical records cannot be updated'
-                    );
-                END
-                """
-            )
-
-            # Prevent DELETE operations.
-            connection.execute(
-                f"""
-                CREATE TRIGGER {table_name}_no_delete
-
-                BEFORE DELETE ON {table_name}
-
-                BEGIN
-                    SELECT RAISE(
-                        ABORT,
-                        'Historical records cannot be deleted'
-                    );
-                END
-                """
-            )
+        # Create the table once.
+        # Its protection triggers are created centrally below.
+        _create_legacy_metadata_table(connection)
 
         # -------------------------------------------------
-        # BLOCK INSERT OR REPLACE
+        # CREATE ALL V3 PROTECTION TRIGGERS
         # -------------------------------------------------
 
-        # A BEFORE INSERT trigger catches conflicts before
-        # SQLite can replace the existing historical record.
-
-        connection.execute(
-            """
-            CREATE TRIGGER source_files_no_replace
-
-            BEFORE INSERT ON source_files
-
-            WHEN
-                EXISTS (
-                    SELECT 1
-                    FROM source_files
-                    WHERE source_id = NEW.source_id
-                )
-
-                OR EXISTS (
-                    SELECT 1
-                    FROM source_files
-                    WHERE source_sha256 = NEW.source_sha256
-                )
-
-            BEGIN
-                SELECT RAISE(
-                    ABORT,
-                    'Source files are append-only'
-                );
-            END
-            """
-        )
-
-        connection.execute(
-            """
-            CREATE TRIGGER source_acquisitions_no_replace
-
-            BEFORE INSERT ON source_acquisitions
-
-            WHEN
-                EXISTS (
-                    SELECT 1
-                    FROM source_acquisitions
-                    WHERE acquisition_id = NEW.acquisition_id
-                )
-
-                OR EXISTS (
-                    SELECT 1
-                    FROM source_acquisitions
-                    WHERE acquisition_key = NEW.acquisition_key
-                )
-
-            BEGIN
-                SELECT RAISE(
-                    ABORT,
-                    'Source acquisitions are append-only'
-                );
-            END
-            """
-        )
-
-        connection.execute(
-            """
-            CREATE TRIGGER tender_sightings_no_replace
-
-            BEFORE INSERT ON tender_sightings
-
-            WHEN
-                EXISTS (
-                    SELECT 1
-                    FROM tender_sightings
-                    WHERE sighting_id = NEW.sighting_id
-                )
-
-                OR EXISTS (
-                    SELECT 1
-                    FROM tender_sightings
-                    WHERE source_id = NEW.source_id
-                    AND source_row = NEW.source_row
-                )
-
-            BEGIN
-                SELECT RAISE(
-                    ABORT,
-                    'Tender sightings are append-only'
-                );
-            END
-            """
-        )
-
-        connection.execute(
-            """
-            CREATE TRIGGER acquisition_sightings_no_replace
-
-            BEFORE INSERT ON acquisition_sightings
-
-            WHEN EXISTS (
-                SELECT 1
-                FROM acquisition_sightings
-
-                WHERE acquisition_id = NEW.acquisition_id
-                AND sighting_id = NEW.sighting_id
-            )
-
-            BEGIN
-                SELECT RAISE(
-                    ABORT,
-                    'Acquisition relationships are append-only'
-                );
-            END
-            """
-        )
+        # This helper creates all 16 expected triggers.
+        # Do not add separate inline CREATE TRIGGER statements.
+        _create_storage_triggers(connection)
 
         # -------------------------------------------------
-        # VERIFY ACQUISITION AND SIGHTING SOURCE MATCH
+        # SET SCHEMA VERSION
         # -------------------------------------------------
 
         connection.execute(
-            """
-            CREATE TRIGGER acquisition_sightings_source_match
-
-            BEFORE INSERT ON acquisition_sightings
-
-            WHEN NOT EXISTS (
-
-                SELECT 1
-
-                FROM source_acquisitions AS acquisition
-
-                JOIN tender_sightings AS sighting
-
-                  ON acquisition.source_id = sighting.source_id
-
-                WHERE acquisition.acquisition_id = NEW.acquisition_id
-
-                  AND sighting.sighting_id = NEW.sighting_id
-            )
-
-            BEGIN
-                SELECT RAISE(
-                    ABORT,
-                    'Acquisition and sighting must reference the same source'
-                );
-            END
-            """
+            "PRAGMA user_version = 3"
         )
 
         # -------------------------------------------------
-        # SET THE DATABASE VERSION
+        # VERIFY COMPLETE V3 SCHEMA
         # -------------------------------------------------
 
-        # Keep the schema version within the same savepoint.
-        connection.execute(
-            f"PRAGMA user_version = {STORAGE_SCHEMA_VERSION}"
-        )
-
-        # Verify tables and triggers before finishing.
         _verify_storage_schema(connection)
 
-        # Release the savepoint.
+        # -------------------------------------------------
+        # FINALIZE SCHEMA INITIALIZATION
+        # -------------------------------------------------
+
         connection.execute(
             "RELEASE SAVEPOINT maziwa_schema_setup"
         )
 
     except Exception:
 
-        # Undo all incomplete schema operations.
         connection.execute(
             "ROLLBACK TO SAVEPOINT maziwa_schema_setup"
         )
@@ -822,9 +975,8 @@ def create_sighting_tables(connection: sqlite3.Connection) -> None:
 
         raise
 
-
 # =========================================================
-# 7. NEW V2 SIGHTING STORAGE
+# 8. V3 SIGHTING STORAGE
 # =========================================================
 
 def save_sightings(
@@ -842,7 +994,6 @@ def save_sightings(
     Save source content, acquisition history and tender sightings.
 
     Returns:
-
         sources_inserted
         acquisitions_inserted
         sightings_inserted
@@ -850,16 +1001,11 @@ def save_sightings(
         sightings_skipped
 
     Acquisition rules:
-
         - Same acquisition key = retry of an existing acquisition.
         - New acquisition key = a new acquisition event.
         - Identical content reuses the same source file.
         - Existing sightings are never silently overwritten.
     """
-
-    # -----------------------------------------------------
-    # VALIDATE REQUIRED SOURCE INFORMATION
-    # -----------------------------------------------------
 
     source_file = _required_text(
         source_file,
@@ -871,16 +1017,13 @@ def save_sightings(
         "Acquisition key",
     )
 
-    # SHA-256 fingerprints must be strings.
     if not isinstance(source_sha256, str):
         raise ValueError(
             "SHA-256 fingerprint must be text."
         )
 
-    # Normalize the hash to lowercase.
     source_sha256 = source_sha256.lower()
 
-    # Validate the complete SHA-256 fingerprint.
     if (
         len(source_sha256) != 64
         or any(
@@ -892,10 +1035,6 @@ def save_sightings(
             "Invalid SHA-256 fingerprint."
         )
 
-    # -----------------------------------------------------
-    # VALIDATE SOURCE FILE SIZE
-    # -----------------------------------------------------
-
     if (
         isinstance(source_size_bytes, bool)
         or not isinstance(source_size_bytes, int)
@@ -904,10 +1043,6 @@ def save_sightings(
         raise ValueError(
             "Invalid source file size."
         )
-
-    # -----------------------------------------------------
-    # NORMALIZE OPTIONAL PROVENANCE
-    # -----------------------------------------------------
 
     source_url = _optional_text(
         source_url,
@@ -924,8 +1059,6 @@ def save_sightings(
         "Source terms URL",
     )
 
-    # A retrieval timestamp must be valid ISO-8601
-    # and include a timezone.
     if source_retrieved_at_utc is not None:
 
         try:
@@ -946,13 +1079,8 @@ def save_sightings(
                 "Retrieval timestamp must include a timezone."
             )
 
-    # -----------------------------------------------------
-    # OPEN THE DATABASE
-    # -----------------------------------------------------
-
     connection = connect_database(database_path)
 
-    # Initialize the import counters.
     sources_inserted = 0
     acquisitions_inserted = 0
     sightings_inserted = 0
@@ -961,17 +1089,14 @@ def save_sightings(
 
     try:
 
-        # Ensure the new V2 tables exist and are valid.
         create_sighting_tables(connection)
 
-        # Begin the import as one transaction.
         connection.execute("BEGIN IMMEDIATE")
 
-        # Record the current ingestion timestamp.
         ingested_at = datetime.now(timezone.utc).isoformat()
 
         # -------------------------------------------------
-        # STEP 1: REGISTER OR REUSE THE SOURCE FILE
+        # STEP 1: REGISTER OR REUSE SOURCE FILE
         # -------------------------------------------------
 
         existing_source = connection.execute(
@@ -989,7 +1114,6 @@ def save_sightings(
 
         if existing_source is None:
 
-            # Register a new unique file.
             cursor = connection.execute(
                 """
                 INSERT INTO source_files (
@@ -1007,25 +1131,20 @@ def save_sightings(
                 ),
             )
 
-            # Remember the newly generated source ID.
             source_id = cursor.lastrowid
-
             sources_inserted = 1
 
         else:
 
-            # Reuse the existing source identity.
             source_id, existing_size = existing_source
 
-            # A SHA-256 fingerprint must always identify
-            # content of the same size.
             if existing_size != source_size_bytes:
                 raise ValueError(
                     "Conflicting source content size."
                 )
 
         # -------------------------------------------------
-        # STEP 2: REGISTER OR REUSE THE ACQUISITION
+        # STEP 2: REGISTER OR REUSE ACQUISITION
         # -------------------------------------------------
 
         existing_acquisition = connection.execute(
@@ -1047,7 +1166,6 @@ def save_sightings(
 
         if existing_acquisition is None:
 
-            # This is a new acquisition event.
             cursor = connection.execute(
                 """
                 INSERT INTO source_acquisitions (
@@ -1073,14 +1191,11 @@ def save_sightings(
                 ),
             )
 
-            # Save its new identifier.
             acquisition_id = cursor.lastrowid
-
             acquisitions_inserted = 1
 
         else:
 
-            # Existing acquisition: inspect its saved identity.
             (
                 acquisition_id,
                 existing_source_id,
@@ -1090,19 +1205,16 @@ def save_sightings(
                 existing_terms_url,
             ) = existing_acquisition
 
-            # One acquisition key cannot point to different content.
             if existing_source_id != source_id:
                 raise ValueError(
                     "Conflicting acquisition metadata: source content."
                 )
 
-            # Its original filename cannot silently change.
             if existing_filename != source_file:
                 raise ValueError(
                     "Conflicting acquisition metadata: source filename."
                 )
 
-            # Compare the original acquisition provenance.
             original_metadata = {
                 "source_url": existing_url,
                 "source_retrieved_at_utc": existing_retrieved_at,
@@ -1117,36 +1229,30 @@ def save_sightings(
 
             for field, incoming_value in incoming_metadata.items():
 
-                # An absent incoming value does not erase history.
                 if incoming_value is None:
                     continue
 
-                # A previously recorded acquisition cannot
-                # silently change its known metadata.
                 if original_metadata[field] != incoming_value:
                     raise ValueError(
                         f"Conflicting acquisition metadata: {field}"
                     )
 
         # -------------------------------------------------
-        # STEP 3: PROCESS THE TENDER SIGHTINGS
+        # STEP 3: PROCESS TENDER SIGHTINGS
         # -------------------------------------------------
 
         for record in records:
 
-            # Validate the tender reference.
             tender_ref = _required_text(
                 record.get("tender_ref"),
                 "Tender reference",
             )
 
-            # Validate the tender title.
             title = _required_text(
                 record.get("title"),
                 "Tender title",
             )
 
-            # Validate the original Excel row.
             source_row = record.get("source_row")
 
             if (
@@ -1158,7 +1264,6 @@ def save_sightings(
                     "Invalid source row number."
                 )
 
-            # Prepare the extracted tender fields.
             sighting_values = (
                 tender_ref,
                 title,
@@ -1170,7 +1275,6 @@ def save_sightings(
                 _database_text(record.get("addendum_added")),
             )
 
-            # Check whether this exact source row was recorded.
             existing_sighting = connection.execute(
                 """
                 SELECT
@@ -1197,7 +1301,6 @@ def save_sightings(
 
             if existing_sighting is None:
 
-                # Save the new tender appearance.
                 cursor = connection.execute(
                     """
                     INSERT INTO tender_sightings (
@@ -1222,31 +1325,24 @@ def save_sightings(
                     ),
                 )
 
-                # Remember the newly created sighting ID.
                 sighting_id = cursor.lastrowid
-
                 sightings_inserted += 1
 
             else:
 
-                # Reuse the existing sighting ID.
                 sighting_id = existing_sighting[0]
-
-                # Retrieve all previously stored values.
                 saved_values = tuple(existing_sighting[1:])
 
-                # Compare the complete observation.
                 if saved_values != sighting_values:
                     raise ValueError(
                         "Conflicting sighting data: "
                         f"source row {source_row}"
                     )
 
-                # An identical observation is a duplicate.
                 sightings_skipped += 1
 
             # -------------------------------------------------
-            # STEP 4: LINK THE ACQUISITION TO THE SIGHTING
+            # STEP 4: LINK ACQUISITION TO SIGHTING
             # -------------------------------------------------
 
             existing_link = connection.execute(
@@ -1266,7 +1362,6 @@ def save_sightings(
 
             if existing_link is None:
 
-                # Record which acquisition produced this sighting.
                 connection.execute(
                     """
                     INSERT INTO acquisition_sightings (
@@ -1285,26 +1380,20 @@ def save_sightings(
                 links_inserted += 1
 
         # -------------------------------------------------
-        # STEP 5: COMMIT THE COMPLETE IMPORT
+        # STEP 5: COMMIT COMPLETE IMPORT
         # -------------------------------------------------
 
         connection.commit()
 
     except Exception:
 
-        # Undo all changes from this import.
-        # This includes source registration and new relationships.
         connection.rollback()
-
-        # Return the original error to the caller.
         raise
 
     finally:
 
-        # Always close the database connection.
         connection.close()
 
-    # Return the five import statistics.
     return (
         sources_inserted,
         acquisitions_inserted,
